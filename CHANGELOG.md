@@ -1,0 +1,45 @@
+# Changelog
+
+## 2.0.0 - 2026-11-15
+
+A simpler structure with one home per kind of file. Tested in a sandbox on Linux (shellcheck clean, bash 3.2 syntax only); not yet run on macOS.
+
+**Structure**
+
+- 12 zones became 10 on clean hundreds. `001_PERSONAL` is now `300_PERSONAL`; `700_REFERENCE` and `750_VAULT` merged into `700_KNOWLEDGE`; `300_CONTENT` is gone, because a content channel is a project.
+- 92 standard folders became 45.
+- Overlaps removed: all money and tax in `600_FINANCE`; all brand and templates in `400_ASSETS`; SOPs and playbooks together in `700_KNOWLEDGE/730_PLAYBOOKS`; agent work output in the inbox, agent run logs in `500_AGENTS/560_LOGS`.
+- One archive: the per-zone `99_ARCHIVE` folders are replaced by `900_ARCHIVE/<zone>/...`. This closes the old open question about which archive to use.
+- `800_INBOX` is flat.
+- Zone-coded numbering: standard folders are the tens inside their zone's hundred (`610_BUDGETS`, `620_INVOICES`), so every number is unique across the tree. Nothing deeper is numbered.
+- Every zone has a one-sentence test, which replaces the filing-boundary rules.
+
+**Tool**
+
+- One script, `bdos.sh`, with commands (`install`, `verify`, `status`, `new-project`, `archive`, `save-projects`, `upgrade`) instead of a versioned installer filename.
+- `upgrade` moves a v1 tree into the v2 layout: plan by default, `--apply` to act, never overwrites, removes only empty folders, logs every move.
+- `install` refuses to lay v2 over a v1 tree and points to `upgrade`.
+- `status` shows inbox size and age, project counts and structure health in three lines.
+- `archive` moves one item to `900_ARCHIVE` with its path kept; archived projects keep their number and are not recreated.
+- Generated docs reduced to `README.md` and `AGENTS.md` at the BDOS root.
+- Project scaffolding (`--scaffold`) removed: projects are bare folders.
+
+**Project**
+
+- Six governance documents replaced by `README.md` and this file. The originals are in `archive_v1/`.
+- The DDOS migration specification is retired with them; the `DDOS` path guard stays.
+
+**Still open**
+
+- Run `./test_bdos.sh` once on macOS.
+- Apply `upgrade` to `~/BDOS` and the external drive.
+- Put this folder under Git.
+- Decide which root is the working copy and which is the backup: the Mac or the drive.
+
+## 1.6.0 - 2026-11-15
+
+No-argument install to `~/BDOS`, project list, `--new-project`, `--save-projects`, stricter `--verify`. Structure unchanged from 1.5.1. Superseded the same day.
+
+## 1.5.1 - 2026-10-01
+
+First installer. Installed on the external drive `FSM-BDOS` and later at `~/BDOS`. Full history in `archive_v1/00_PROJECT_CONTROL/DECISION_LOG.md`.

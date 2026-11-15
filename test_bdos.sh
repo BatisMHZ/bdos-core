@@ -1,0 +1,364 @@
+#!/bin/bash
+#
+# test_bdos.sh - sandbox tests for bdos.sh
+#
+# Everything runs in a throwaway temp folder with HOME pointed at it.
+# Your real BDOS and home folder are never touched.
+#
+set -u
+LC_ALL=C
+export LC_ALL
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SANDBOX="$(mktemp -d "${TMPDIR:-/tmp}/bdos_test.XXXXXX")"
+case "$SANDBOX" in
+  */bdos_test.*) ;;
+  *) echo "Could not create a sandbox folder."; exit 1 ;;
+esac
+trap 'rm -rf "$SANDBOX"' EXIT
+
+export HOME="$SANDBOX/home"
+WORK="$SANDBOX/work"
+mkdir -p "$HOME" "$WORK"
+cp "$HERE/bdos.sh" "$HERE/BDOS_PROJECTS.txt" "$WORK/"
+RUN="$WORK/bdos.sh"
+LIST="$WORK/BDOS_PROJECTS.txt"
+OUT="$SANDBOX/out.txt"
+
+PASS=0
+FAIL=0
+ok()  { PASS=$((PASS + 1)); echo "  ok    $1"; }
+bad() { FAIL=$((FAIL + 1)); echo "  FAIL  $1"; }
+check() { # check <description> <command...>
+  local d="$1"; shift
+  if "$@" > /dev/null 2>&1; then ok "$d"; else bad "$d"; fi
+}
+expect_exit() { # expect_exit <code> <description> <command...>
+  local want="$1" d="$2" got; shift 2
+  "$@" > "$OUT" 2>&1
+  got=$?
+  if [ "$got" -eq "$want" ]; then ok "$d"; else bad "$d (exit $got, wanted $want)"; fi
+}
+count() { find "$@" | wc -l | tr -d ' '; }
+snapshot() { (cd "$1" && find . | sort); }
+# Checksum and size of every file, wherever it sits (so moves do not matter).
+content_sums() { find "$1" -type f ! -name .DS_Store ! -name '*_upgrade_*' ! -name '.bdos_upgrade_*' -exec cksum {} + | awk '{print $1, $2}' | sort; }
+
+echo "BDOS tests (sandbox: $SANDBOX)"
+
+echo "1. New Mac: no arguments installs to ~/BDOS"
+expect_exit 0 "plain run succeeds" "$RUN"
+B="$HOME/BDOS"
+for z in 000_SYSTEM 100_BUSINESS 200_PROJECTS 300_PERSONAL 400_ASSETS 500_AGENTS 600_FINANCE 700_KNOWLEDGE 800_INBOX 900_ARCHIVE; do
+  check "zone $z" test -d "$B/$z"
+done
+check "exactly 10 zones at the root" test "$(count "$B" -mindepth 1 -maxdepth 1 -type d)" -eq 10
+check "47 folders in total (45 standard + 2 projects)" test "$(count "$B" -mindepth 1 -type d)" -eq 47
+check "inbox is flat" test -z "$(ls -A "$B/800_INBOX")"
+check "archive starts empty" test -z "$(ls -A "$B/900_ARCHIVE")"
+check "current tax year" test -d "$B/600_FINANCE/650_TAX/$(date +%Y)"
+check "project 201_FINLYFLOW, bare" test -d "$B/200_PROJECTS/201_FINLYFLOW" -a -z "$(ls -A "$B/200_PROJECTS/201_FINLYFLOW" 2>/dev/null)"
+check "project 205_BDOS_FMS" test -d "$B/200_PROJECTS/205_BDOS_FMS"
+check "README with the zone tests" grep -q "600_FINANCE.*money" "$B/README.md"
+check "AGENTS.md" test -s "$B/AGENTS.md"
+check "only two files at the root" test "$(count "$B" -maxdepth 1 -type f)" -eq 2
+check "run log" test "$(count "$B/000_SYSTEM/030_CHANGELOG" -name '*_install_*')" -eq 1
+expect_exit 0 "verify passes, strict" "$RUN" verify --strict
+check "verify says clean" grep -q "complete and clean" "$OUT"
+
+echo "2. Re-running changes nothing"
+echo "notes" > "$B/800_INBOX/canary.txt"
+echo "hand edit" >> "$B/README.md"
+echo "hand edit" >> "$B/AGENTS.md"
+cksum "$B/800_INBOX/canary.txt" "$B/README.md" "$B/AGENTS.md" > "$SANDBOX/s1"
+find "$B" -type d | sort > "$SANDBOX/d1"
+expect_exit 0 "second run" "$RUN" install
+check "creates no folders" grep -q "Created 0 folder" "$OUT"
+cksum "$B/800_INBOX/canary.txt" "$B/README.md" "$B/AGENTS.md" > "$SANDBOX/s2"
+find "$B" -type d | sort > "$SANDBOX/d2"
+check "files and hand edits untouched" cmp -s "$SANDBOX/s1" "$SANDBOX/s2"
+check "folder set identical" cmp -s "$SANDBOX/d1" "$SANDBOX/d2"
+"$RUN" > /dev/null 2>&1 & "$RUN" > /dev/null 2>&1 & wait
+check "same-second runs keep separate logs" test "$(count "$B/000_SYSTEM/030_CHANGELOG" -name '*_install_*')" -eq 4
+
+echo "3. Dry run creates nothing"
+expect_exit 0 "dry run" "$RUN" --target "$SANDBOX/dry" --dry-run
+check "target not created" test ! -e "$SANDBOX/dry"
+cp "$LIST" "$SANDBOX/list_before"
+expect_exit 0 "dry-run new project" "$RUN" new-project "Ghost" --dry-run
+check "no folder" test ! -e "$B/200_PROJECTS/206_GHOST"
+check "list unchanged" cmp -s "$LIST" "$SANDBOX/list_before"
+
+echo "4. Verify"
+mv "$B/400_ASSETS/430_FONTS" "$SANDBOX/fonts"
+expect_exit 3 "missing folder -> exit 3" "$RUN" verify
+check "names it" grep -q "MISSING.*400_ASSETS/430_FONTS" "$OUT"
+snapshot "$B" > "$SANDBOX/v1"; "$RUN" verify > /dev/null 2>&1; snapshot "$B" > "$SANDBOX/v2"
+check "verify changes nothing" cmp -s "$SANDBOX/v1" "$SANDBOX/v2"
+expect_exit 0 "install repairs it" "$RUN"
+check "folder is back" test -d "$B/400_ASSETS/430_FONTS"
+mkdir "$B/Arrange later" "$B/100_BUSINESS/misc"
+expect_exit 0 "out-of-place folders are warnings" "$RUN" verify
+check "root stray reported" grep -q "STRAY.*Arrange later" "$OUT"
+check "zone stray reported" grep -q "STRAY.*100_BUSINESS/misc" "$OUT"
+expect_exit 4 "--strict -> exit 4" "$RUN" verify --strict
+check "never removed" test -d "$B/Arrange later"
+rmdir "$B/Arrange later" "$B/100_BUSINESS/misc"
+mkdir -p "$B/800_INBOX/some download" "$B/900_ARCHIVE/100_BUSINESS/old" "$B/600_FINANCE/650_TAX/2019" "$B/400_ASSETS/420_MEDIA/IMAGES"
+expect_exit 0 "inbox, archive, nested and older-year folders are fine" "$RUN" verify --strict
+rmdir "$B/800_INBOX/some download"
+expect_exit 1 "verify on a missing target" "$RUN" verify --target "$SANDBOX/nope"
+
+echo "5. Projects"
+expect_exit 0 "new project" "$RUN" new-project "The Hair Code"
+check "numbered after the highest (206)" test -d "$B/200_PROJECTS/206_THE_HAIR_CODE"
+check "added to the list" grep -qx "206_THE_HAIR_CODE" "$LIST"
+expect_exit 1 "duplicate name refused" "$RUN" new-project "the hair code"
+expect_exit 0 "explicit number" "$RUN" new-project "210_sotto"
+check "210_SOTTO" test -d "$B/200_PROJECTS/210_SOTTO"
+expect_exit 1 "taken number refused" "$RUN" new-project "210_OTHER"
+expect_exit 2 "empty name refused" "$RUN" new-project "!!!"
+expect_exit 0 "next is 211" "$RUN" new-project "After Sotto"
+check "211_AFTER_SOTTO" test -d "$B/200_PROJECTS/211_AFTER_SOTTO"
+check "no duplicate lines in the list" test -z "$(grep -v '^#' "$LIST" | grep -v '^$' | sort | uniq -d)"
+N="$SANDBOX/newmac"
+expect_exit 0 "a new Mac gets every listed project" "$RUN" --target "$N"
+for p in 201_FINLYFLOW 205_BDOS_FMS 206_THE_HAIR_CODE 210_SOTTO 211_AFTER_SOTTO; do
+  check "  $p" test -d "$N/200_PROJECTS/$p"
+done
+expect_exit 0 "and verifies strict" "$RUN" verify --target "$N" --strict
+M="$SANDBOX/mixed"
+mkdir -p "$M/200_PROJECTS/201_Finlyflow" "$M/000_SYSTEM"
+expect_exit 0 "install over a mixed-case project" "$RUN" --target "$M"
+check "no twin created" test "$(count "$M/200_PROJECTS" -mindepth 1 -maxdepth 1 -name '201_*')" -eq 1
+expect_exit 0 "verify flags the name" "$RUN" verify --target "$M"
+check "naming hint" grep -q "NAMING.*201_Finlyflow" "$OUT"
+mkdir "$M/200_PROJECTS/207_HANDMADE"
+expect_exit 0 "save-projects" "$RUN" save-projects --target "$M"
+check "captured" grep -qx "207_HANDMADE" "$LIST"
+printf 'not a project\n202_OK\n' > "$SANDBOX/custom.txt"
+expect_exit 0 "custom list with a bad line" "$RUN" --target "$SANDBOX/custom" --projects-file "$SANDBOX/custom.txt"
+check "good line created, bad skipped" test "$(count "$SANDBOX/custom/200_PROJECTS" -mindepth 1 -maxdepth 1)" -eq 1
+expect_exit 0 "--no-projects --no-docs" "$RUN" --target "$SANDBOX/bare" --no-projects --no-docs
+check "no files at all" test -z "$(find "$SANDBOX/bare" -type f)"
+
+echo "6. Safety guards"
+expect_exit 1 "refuses DDOS" "$RUN" --target "$HOME/DDOS/BDOS"
+expect_exit 1 "refuses ddos in any case" "$RUN" --target "$HOME/ddos_old/x"
+expect_exit 1 "refuses /" "$RUN" --target /
+expect_exit 1 "refuses the home folder" "$RUN" --target "$HOME"
+expect_exit 1 "refuses ~" "$RUN" --target "~"
+expect_exit 1 "refuses /Volumes itself" "$RUN" --target /Volumes
+expect_exit 1 "refuses Documents" "$RUN" --target "$HOME/Documents"
+expect_exit 1 "refuses .. segments" "$RUN" --target "$SANDBOX/a/../b"
+U="$SANDBOX/unrelated"; mkdir "$U"; echo x > "$U/thesis.docx"
+expect_exit 1 "refuses an unrelated non-empty folder" "$RUN" --target "$U"
+check "left untouched" test "$(ls -A "$U")" = "thesis.docx"
+expect_exit 0 "--force allows it" "$RUN" --target "$U" --force
+V="$SANDBOX/volume"; mkdir -p "$V/.Spotlight-V100" "$V/.fseventsd"; touch "$V/.DS_Store"
+expect_exit 0 "fresh drive with macOS housekeeping needs no --force" "$RUN" --target "$V"
+echo x > "$SANDBOX/afile"
+expect_exit 1 "refuses a file as target" "$RUN" --target "$SANDBOX/afile"
+C="$SANDBOX/clash"; mkdir -p "$C/000_SYSTEM"; echo x > "$C/800_INBOX"
+expect_exit 1 "stops if a file sits where a zone belongs" "$RUN" --target "$C"
+expect_exit 0 "spaces and trailing slash in the path" "$RUN" --target "$SANDBOX/My Drive/BDOS/"
+check "created" test -d "$SANDBOX/My Drive/BDOS/700_KNOWLEDGE/740_CONTACTS"
+(cd "$SANDBOX" && "$RUN" --target rel/BDOS > /dev/null 2>&1)
+check "relative path" test -d "$SANDBOX/rel/BDOS/000_SYSTEM"
+
+echo "7. Upgrade from v1"
+# Build a v1 tree by hand, the way the v1.5.1 installer left it, with files in it.
+O="$SANDBOX/old"
+for d in 000_SYSTEM/01_README 000_SYSTEM/02_FOLDER_STRUCTURE 000_SYSTEM/03_NAMING_RULES 000_SYSTEM/04_SOPS \
+  000_SYSTEM/05_TEMPLATES 000_SYSTEM/06_AUTOMATIONS 000_SYSTEM/07_BACKUPS 000_SYSTEM/08_SECURITY_PRIVACY 000_SYSTEM/09_CHANGELOG \
+  001_PERSONAL/01_ID_AND_LEGAL 001_PERSONAL/02_HEALTH 001_PERSONAL/03_HOME 001_PERSONAL/04_VEHICLE 001_PERSONAL/05_EDUCATION \
+  001_PERSONAL/06_TRAVEL 001_PERSONAL/07_PERSONAL_FINANCE 001_PERSONAL/99_ARCHIVE \
+  100_BUSINESS/01_COMPANY_LEGAL 100_BUSINESS/02_TAX_ACCOUNTING 100_BUSINESS/03_BANKING_INSURANCE 100_BUSINESS/04_CLIENTS \
+  100_BUSINESS/05_CONTRACTS 100_BUSINESS/06_OPERATIONS 100_BUSINESS/07_BRAND 100_BUSINESS/99_ARCHIVE \
+  200_PROJECTS/201_Finlyflow/src 200_PROJECTS/205_BDOS_FMS \
+  300_CONTENT/01_CHANNELS 300_CONTENT/02_CONTENT_PIPELINE/IDEAS 300_CONTENT/02_CONTENT_PIPELINE/PUBLISHED 300_CONTENT/99_ARCHIVE \
+  400_ASSETS/01_BRAND_ASSETS 400_ASSETS/02_IMAGES 400_ASSETS/03_VIDEO 400_ASSETS/04_AUDIO 400_ASSETS/05_FONTS 400_ASSETS/06_TEMPLATES \
+  400_ASSETS/07_LICENSES 400_ASSETS/99_ARCHIVE \
+  500_AGENTS/00_AGENT_RULES 500_AGENTS/01_PROMPTS 500_AGENTS/02_WORKFLOWS 500_AGENTS/03_AGENT_OUTPUTS 500_AGENTS/04_TOOL_CONFIGS \
+  500_AGENTS/05_MEMORY_AND_CONTEXT 500_AGENTS/99_ARCHIVE \
+  600_FINANCE/01_PERSONAL_BUDGET 600_FINANCE/02_BUSINESS_BUDGET 600_FINANCE/03_INVOICES 600_FINANCE/04_RECEIPTS \
+  600_FINANCE/05_TAX_YEAR/2026 600_FINANCE/99_ARCHIVE \
+  700_REFERENCE/01_LEARNING 700_REFERENCE/02_TECHNOLOGY 700_REFERENCE/03_BUSINESS 700_REFERENCE/04_DESIGN \
+  700_REFERENCE/05_MARKET_RESEARCH 700_REFERENCE/06_DOCUMENTATION 700_REFERENCE/99_ARCHIVE \
+  750_VAULT/01_DECISIONS 750_VAULT/02_IDEAS 750_VAULT/03_NOTES 750_VAULT/04_CONTACTS 750_VAULT/05_PLAYBOOKS 750_VAULT/06_REUSABLE_RESOURCES \
+  800_INBOX/01_TO_SORT 800_INBOX/02_FROM_AGENTS 800_INBOX/03_FROM_DOWNLOADS 800_INBOX/04_NEEDS_DECISION \
+  900_ARCHIVE/01_COMPLETED_PROJECTS 900_ARCHIVE/05_MIGRATIONS 900_ARCHIVE/99_DO_NOT_DELETE; do
+  mkdir -p "$O/$d"
+done
+printf '# BDOS\n\nInstalled by install_BDOS_v1.5.1.sh v1.5.1 on 2026-10-01.\n' > "$O/README.md"
+echo "old structure doc" > "$O/000_SYSTEM/02_FOLDER_STRUCTURE/CANONICAL_STRUCTURE.md"
+echo "log" > "$O/000_SYSTEM/09_CHANGELOG/install_log_20261001_120000_1.txt"
+echo "sop" > "$O/000_SYSTEM/04_SOPS/weekly-review.md"
+echo "pass" > "$O/001_PERSONAL/01_ID_AND_LEGAL/passport.pdf"
+echo "pay" > "$O/001_PERSONAL/07_PERSONAL_FINANCE/payslip.pdf"
+echo "loose" > "$O/001_PERSONAL/loose-note.txt"
+mkdir "$O/001_PERSONAL/Family"; echo "f" > "$O/001_PERSONAL/Family/tree.txt"
+echo "gmbh" > "$O/100_BUSINESS/01_COMPANY_LEGAL/register.pdf"
+echo "bank" > "$O/100_BUSINESS/03_BANKING_INSURANCE/policy.pdf"
+echo "acct" > "$O/100_BUSINESS/02_TAX_ACCOUNTING/chart.xlsx"
+echo "logo" > "$O/100_BUSINESS/07_BRAND/logo.svg"
+echo "logo2" > "$O/400_ASSETS/01_BRAND_ASSETS/logo.svg"
+echo "client" > "$O/100_BUSINESS/04_CLIENTS/acme.md"
+echo "code" > "$O/200_PROJECTS/201_Finlyflow/src/app.ts"
+echo "idea" > "$O/300_CONTENT/02_CONTENT_PIPELINE/IDEAS/video.md"
+echo "img" > "$O/400_ASSETS/02_IMAGES/hero.png"
+echo "font" > "$O/400_ASSETS/05_FONTS/inter.ttf"
+echo "rule" > "$O/500_AGENTS/00_AGENT_RULES/orchestration.md"
+echo "prompt" > "$O/500_AGENTS/01_PROMPTS/review.md"
+echo "run" > "$O/500_AGENTS/03_AGENT_OUTPUTS/run1.log"
+echo "budget" > "$O/600_FINANCE/01_PERSONAL_BUDGET/2026.xlsx"
+echo "inv" > "$O/600_FINANCE/03_INVOICES/2026-10_inv.pdf"
+echo "tax" > "$O/600_FINANCE/05_TAX_YEAR/2026/steuer.pdf"
+echo "oldtax" > "$O/600_FINANCE/99_ARCHIVE/2020.pdf"
+echo "course" > "$O/700_REFERENCE/01_LEARNING/course.pdf"
+echo "dec" > "$O/750_VAULT/01_DECISIONS/why-supabase.md"
+echo "note" > "$O/750_VAULT/03_NOTES/thoughts.md"
+echo "play" > "$O/750_VAULT/05_PLAYBOOKS/launch.md"
+echo "res" > "$O/750_VAULT/06_REUSABLE_RESOURCES/snippet.md"
+echo "sort" > "$O/800_INBOX/01_TO_SORT/scan1.pdf"
+echo "agent" > "$O/800_INBOX/02_FROM_AGENTS/report.md"
+echo "dup-a" > "$O/800_INBOX/01_TO_SORT/same.txt"
+echo "dup-b" > "$O/800_INBOX/04_NEEDS_DECISION/same.txt"
+echo "mig" > "$O/900_ARCHIVE/05_MIGRATIONS/ddos.txt"
+touch "$O/400_ASSETS/03_VIDEO/.DS_Store"
+FILES_BEFORE="$(count "$O" -type f ! -name .DS_Store)"
+content_sums "$O" > "$SANDBOX/sum_before"
+
+expect_exit 1 "install refuses to mix v2 into a v1 tree" "$RUN" --target "$O"
+check "and points to upgrade" grep -q "upgrade" "$OUT"
+expect_exit 3 "verify recognises v1" "$RUN" verify --target "$O"
+snapshot "$O" > "$SANDBOX/u1"
+expect_exit 0 "upgrade plan" "$RUN" upgrade --target "$O"
+snapshot "$O" > "$SANDBOX/u2"
+check "the plan changes nothing" cmp -s "$SANDBOX/u1" "$SANDBOX/u2"
+check "plan shows moves" grep -q "move .*001_PERSONAL/01_ID_AND_LEGAL  ->  300_PERSONAL/310_ID_AND_LEGAL" "$OUT"
+expect_exit 2 "--apply only with upgrade" "$RUN" verify --target "$O" --apply
+
+expect_exit 5 "upgrade --apply reports its conflicts (exit 5)" "$RUN" upgrade --target "$O" --apply
+check "no file lost" test "$(count "$O" -type f ! -name .DS_Store ! -name '*_upgrade_*' ! -name '.bdos_upgrade_*')" -ge "$FILES_BEFORE"
+content_sums "$O" > "$SANDBOX/sum_after"
+check "every file's content survived unchanged" test -z "$(comm -23 "$SANDBOX/sum_before" "$SANDBOX/sum_after")"
+check "passport moved" test -f "$O/300_PERSONAL/310_ID_AND_LEGAL/passport.pdf"
+check "loose personal file carried over" test -f "$O/300_PERSONAL/loose-note.txt"
+check "custom personal folder carried over" test -f "$O/300_PERSONAL/Family/tree.txt"
+check "personal finance parked in the inbox" test -f "$O/800_INBOX/FROM_V1_07_PERSONAL_FINANCE/payslip.pdf"
+check "company legal renamed" test -f "$O/100_BUSINESS/110_COMPANY/register.pdf"
+check "banking nested under company" test -f "$O/100_BUSINESS/110_COMPANY/BANKING_INSURANCE/policy.pdf"
+check "accounting moved to finance" test -f "$O/600_FINANCE/660_ACCOUNTING/chart.xlsx"
+check "clients renumbered" test -f "$O/100_BUSINESS/120_CLIENTS/acme.md"
+check "brand merged into assets" test -f "$O/400_ASSETS/410_BRAND/logo.svg"
+check "clashing logo not overwritten, left in place" test "$(cat "$O/400_ASSETS/01_BRAND_ASSETS/logo.svg")" = "logo2" -a "$(cat "$O/400_ASSETS/410_BRAND/logo.svg")" = "logo"
+check "content became a numbered project" test "$(count "$O/200_PROJECTS" -path '*/2[0-9][0-9]_CONTENT/02_CONTENT_PIPELINE/IDEAS/video.md')" -eq 1
+check "existing project untouched" test -f "$O/200_PROJECTS/201_Finlyflow/src/app.ts"
+check "images under media" test -f "$O/400_ASSETS/420_MEDIA/IMAGES/hero.png"
+check "fonts renumbered" test -f "$O/400_ASSETS/430_FONTS/inter.ttf"
+check "agent rules" test -f "$O/500_AGENTS/510_RULES/orchestration.md"
+check "agent outputs became logs" test -f "$O/500_AGENTS/560_LOGS/run1.log"
+check "budget" test -f "$O/600_FINANCE/610_BUDGETS/PERSONAL/2026.xlsx"
+check "invoices renumbered" test -f "$O/600_FINANCE/620_INVOICES/2026-10_inv.pdf"
+check "tax year" test -f "$O/600_FINANCE/650_TAX/2026/steuer.pdf"
+check "zone archive moved to the one archive" test -f "$O/900_ARCHIVE/600_FINANCE/2020.pdf"
+check "reference" test -f "$O/700_KNOWLEDGE/710_REFERENCE/LEARNING/course.pdf"
+check "decisions under notes" test -f "$O/700_KNOWLEDGE/720_NOTES/DECISIONS/why-supabase.md"
+check "notes merged" test -f "$O/700_KNOWLEDGE/720_NOTES/thoughts.md"
+check "SOPs and playbooks together" test -f "$O/700_KNOWLEDGE/730_PLAYBOOKS/weekly-review.md" -a -f "$O/700_KNOWLEDGE/730_PLAYBOOKS/launch.md"
+check "inbox flattened" test -f "$O/800_INBOX/scan1.pdf" -a -f "$O/800_INBOX/report.md"
+check "inbox name clash kept both files" test -f "$O/800_INBOX/same.txt" -a -f "$O/800_INBOX/04_NEEDS_DECISION/same.txt"
+check "old archive left as it was" test -f "$O/900_ARCHIVE/05_MIGRATIONS/ddos.txt"
+check "old changelog carried over" test -f "$O/000_SYSTEM/030_CHANGELOG/install_log_20261001_120000_1.txt"
+check "v1 docs archived" test -f "$O/900_ARCHIVE/000_SYSTEM/BDOS_V1_DOCS/README.md" -a -f "$O/900_ARCHIVE/000_SYSTEM/BDOS_V1_DOCS/CANONICAL_STRUCTURE.md"
+check "empty v1 zones are gone" test ! -e "$O/001_PERSONAL" -a ! -e "$O/750_VAULT" -a ! -e "$O/700_REFERENCE" -a ! -e "$O/300_CONTENT"
+check "empty v1 subfolders are gone" test ! -e "$O/000_SYSTEM/07_BACKUPS" -a ! -e "$O/400_ASSETS/03_VIDEO" -a ! -e "$O/800_INBOX/01_TO_SORT"
+check "the two conflicts are named" test "$(grep -c CONFLICT "$OUT")" -eq 2
+
+# Resolve the two conflicts the way a person would, then finish.
+mv "$O/400_ASSETS/01_BRAND_ASSETS/logo.svg" "$O/400_ASSETS/410_BRAND/logo-alt.svg"
+mv "$O/800_INBOX/04_NEEDS_DECISION/same.txt" "$O/800_INBOX/same-2.txt"
+expect_exit 0 "second upgrade run finishes the job" "$RUN" upgrade --target "$O" --apply
+check "new README written" grep -q "Where does this file go" "$O/README.md"
+check "upgrade log saved" test "$(count "$O/000_SYSTEM/030_CHANGELOG" -name '*_upgrade_*')" -ge 1
+expect_exit 0 "verify passes after upgrade" "$RUN" verify --target "$O"
+check "only the hand-made folders and the project name are flagged" test "$(grep -c -e STRAY -e NAMING "$OUT")" -eq 2
+expect_exit 0 "a third upgrade run has nothing to do" "$RUN" upgrade --target "$O" --apply
+check "says so" grep -q "Nothing to upgrade" "$OUT"
+
+echo "8. Numbering"
+check "every standard folder carries its zone's hundred" test -z "$(cd "$N" && find . -mindepth 2 -maxdepth 2 -type d ! -path './200_PROJECTS/*' ! -path './900_ARCHIVE/*' | awk -F/ '{ if (substr($2,1,1) != substr($3,1,1) || $3 !~ /^[0-9][1-9]0_[A-Z_]+$/) print }')"
+check "no number is used twice" test -z "$(cd "$N" && find . -mindepth 1 -maxdepth 2 -type d | awk -F/ '{print substr($NF,1,3)}' | sort | uniq -d)"
+
+echo "9. Status"
+S="$SANDBOX/status"
+"$RUN" --target "$S" > /dev/null 2>&1
+snapshot "$S" > "$SANDBOX/st1"
+expect_exit 0 "status on a fresh tree" "$RUN" status --target "$S"
+check "inbox empty" grep -q "Inbox *empty" "$OUT"
+check "structure clean" grep -q "Structure *complete and clean" "$OUT"
+check "project count" grep -q "Projects .* active, 0 archived" "$OUT"
+echo x > "$S/800_INBOX/new.pdf"; echo x > "$S/800_INBOX/old.pdf"; mkdir "$S/800_INBOX/old folder"
+touch -t 202001010000 "$S/800_INBOX/old.pdf" "$S/800_INBOX/old folder"
+mkdir "$S/Arrange later"
+expect_exit 0 "status with a stale inbox and a stray folder" "$RUN" status --target "$S"
+check "counts items and stale ones" grep -q "3 item(s), 2 older than a week" "$OUT"
+check "counts out-of-place folders without listing them" grep -q "0 missing, 1 out of place" "$OUT"
+check "no detail lines in status" test -z "$(grep -e STRAY -e MISSING "$OUT")"
+rmdir "$S/Arrange later"; rm -r "$S/800_INBOX/new.pdf" "$S/800_INBOX/old.pdf" "$S/800_INBOX/old folder"
+snapshot "$S" > "$SANDBOX/st2"
+check "status changes nothing" cmp -s "$SANDBOX/st1" "$SANDBOX/st2"
+mkdir -p "$SANDBOX/v1tree/001_PERSONAL/01_ID_AND_LEGAL" "$SANDBOX/v1tree/000_SYSTEM"
+expect_exit 0 "status on a v1 tree" "$RUN" status --target "$SANDBOX/v1tree"
+check "points to upgrade" grep -q "old v1 layout" "$OUT"
+
+echo "10. Archive"
+A="$SANDBOX/arch"
+"$RUN" --target "$A" > /dev/null 2>&1
+mkdir -p "$A/200_PROJECTS/201_FINLYFLOW/src" "$A/100_BUSINESS/120_CLIENTS/ACME"
+echo code > "$A/200_PROJECTS/201_FINLYFLOW/src/app.ts"
+echo deal > "$A/100_BUSINESS/120_CLIENTS/ACME/offer.pdf"
+echo inv > "$A/600_FINANCE/620_INVOICES/old.pdf"
+expect_exit 0 "dry run" "$RUN" archive 100_BUSINESS/120_CLIENTS/ACME --target "$A" --dry-run
+check "dry run moved nothing" test -d "$A/100_BUSINESS/120_CLIENTS/ACME" -a ! -e "$A/900_ARCHIVE/100_BUSINESS"
+expect_exit 0 "archive a folder by path inside the root" "$RUN" archive 100_BUSINESS/120_CLIENTS/ACME/ --target "$A"
+check "path kept under 900_ARCHIVE" test -f "$A/900_ARCHIVE/100_BUSINESS/120_CLIENTS/ACME/offer.pdf"
+check "gone from its old place" test ! -e "$A/100_BUSINESS/120_CLIENTS/ACME"
+check "standard folder stays" test -d "$A/100_BUSINESS/120_CLIENTS"
+expect_exit 0 "archive a single file by absolute path" "$RUN" archive "$A/600_FINANCE/620_INVOICES/old.pdf" --target "$A"
+check "file archived" test "$(cat "$A/900_ARCHIVE/600_FINANCE/620_INVOICES/old.pdf")" = "inv"
+(cd "$A/200_PROJECTS" && "$RUN" archive 201_FINLYFLOW --target "$A" > "$OUT" 2>&1)
+check "archive a project from the current folder" test -f "$A/900_ARCHIVE/200_PROJECTS/201_FINLYFLOW/src/app.ts"
+check "archive logged" test "$(count "$A/000_SYSTEM/030_CHANGELOG" -name '*_archive_*')" -eq 3
+expect_exit 0 "install afterwards" "$RUN" --target "$A"
+check "archived project is not recreated" test ! -e "$A/200_PROJECTS/201_FINLYFLOW"
+expect_exit 0 "verify does not miss it" "$RUN" verify --target "$A" --strict
+expect_exit 1 "its number cannot be taken" "$RUN" new-project "201_NEW" --target "$A"
+expect_exit 0 "status counts it" "$RUN" status --target "$A"
+check "archived count" grep -q "Projects .* active, 1 archived" "$OUT"
+echo again > "$A/600_FINANCE/620_INVOICES/old.pdf"
+expect_exit 1 "never overwrites an archived item" "$RUN" archive 600_FINANCE/620_INVOICES/old.pdf --target "$A"
+check "both copies intact" test "$(cat "$A/600_FINANCE/620_INVOICES/old.pdf")" = "again" -a "$(cat "$A/900_ARCHIVE/600_FINANCE/620_INVOICES/old.pdf")" = "inv"
+expect_exit 1 "refuses a zone" "$RUN" archive 600_FINANCE --target "$A"
+expect_exit 1 "refuses a standard folder" "$RUN" archive 600_FINANCE/620_INVOICES --target "$A"
+expect_exit 1 "refuses things already archived" "$RUN" archive 900_ARCHIVE/600_FINANCE --target "$A"
+expect_exit 1 "refuses paths outside BDOS" "$RUN" archive "$SANDBOX/afile" --target "$A"
+expect_exit 1 "refuses a missing item" "$RUN" archive 800_INBOX/nothing --target "$A"
+expect_exit 2 "refuses .. segments" "$RUN" archive "800_INBOX/../README.md" --target "$A"
+expect_exit 1 "refuses root files" "$RUN" archive README.md --target "$A"
+expect_exit 2 "archive without a path" "$RUN" archive
+
+echo "11. Arguments"
+expect_exit 2 "unknown argument" "$RUN" --nonsense
+expect_exit 2 "--target without a value" "$RUN" --target
+expect_exit 2 "two commands at once" "$RUN" verify upgrade
+expect_exit 2 "new-project without a name" "$RUN" new-project
+expect_exit 2 "missing custom project list" "$RUN" --target "$SANDBOX/x" --projects-file "$SANDBOX/none.txt"
+expect_exit 0 "--help" "$RUN" --help
+expect_exit 0 "--version" "$RUN" --version
+
+echo ""
+echo "Passed: $PASS   Failed: $FAIL"
+if [ "$FAIL" -gt 0 ]; then exit 1; fi
+exit 0

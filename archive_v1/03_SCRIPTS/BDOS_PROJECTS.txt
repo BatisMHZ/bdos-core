@@ -1,0 +1,13 @@
+# BDOS project list - one project folder per line.
+#
+# The installer recreates every folder listed here inside 200_PROJECTS,
+# so a new Mac gets all your projects back in one run.
+#
+#   Add a project:      ./install_BDOS_v1.6.0.sh --new-project "Name"
+#   Capture from disk:  ./install_BDOS_v1.6.0.sh --save-projects
+#
+# Format: three-digit number (201-299), underscore, UPPERCASE_NAME.
+# Numbers are never reused.
+
+201_FINLYFLOW
+205_BDOS_FMS
