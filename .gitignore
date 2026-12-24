@@ -4,3 +4,4 @@
 /BDOS_PROJECTS*.txt
 !/BDOS_PROJECTS.example.txt
 Brewfile
+dist/

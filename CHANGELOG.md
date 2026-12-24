@@ -1,11 +1,17 @@
 # Changelog
 
-## 2.2.0 - in development
+## 2.2.0 - 2026-12-24
 
 - New command `setup`: checks encryption, backup, free space, Git, Homebrew, apps and agent rules, and says how to fix what is missing. `--apply` installs the apps in your Brewfile; it changes no settings.
 - Project templates `basic`, `software`, `content` and `business`, for new projects (`new-project --template`) and existing ones (`template`). Your own templates work too.
 - `status` shows everything at a glance: also agent rules, last backup, external drive, free space, and open tasks and handovers per project. Each point that needs attention names the command for it.
 - New command `inbox`: suggests a home for every file by its name and its text, in German and English. With `--apply` it asks one by one and moves what you approve. Your own rules go in `INBOX_RULES.txt`.
+- New command `drive`: what is missing or different between the tree and the external drive, also for an old v1 drive. `--full` compares contents.
+- New command `duplicates`: lists files with the same content, largest first. Deletes nothing.
+- New command `search`: by name and by text, PDF and Word included.
+- New command `agents`: checks that Claude Code, Codex and Cursor get the rules, for the root and every project.
+- Installation package: `make_package.sh` builds a zip with checksums that installs without GitHub.
+- Two guides: `docs/NEW_MAC.md` and `docs/DAILY_USE.md`.
 - Handovers between AI tools: `HANDOVER.md`, `TASKS.md` and `DECISIONS.md`, with rules for agents to read and update them.
 
 ## 2.1.0 - 2026-12-24

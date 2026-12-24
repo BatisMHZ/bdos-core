@@ -1,0 +1,10 @@
+# Apps and tools for a new Mac. Make your own on the old one:
+#   brew bundle dump --file=/Volumes/FSM-BDOS/Brewfile
+# Your real Brewfile is private: Git ignores it.
+#
+# brew = command line tool, cask = app, mas = Mac App Store, vscode = extension
+
+brew "git"
+# brew "gh"
+# cask "firefox"
+# cask "visual-studio-code"

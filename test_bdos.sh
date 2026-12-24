@@ -870,6 +870,79 @@ tm 'echo /x/2020-02-28-101500.backup'; expect_exit 0 "an old backup" over; says 
 tm 'if [ "$1" = destinationinfo ]; then echo "Name : B"; else exit 1; fi'; expect_exit 0 "macOS does not tell" over; says "said honestly" "not readable from here"
 rm "$V2/AGENTS.md"; expect_exit 0 "rules missing" over; says "with the command that fixes it" "Run: ./bdos.sh update-docs"
 
+echo "Drive comparison"
+H="$SANDBOX/cmpmac"; O2="$SANDBOX/CMP-DRIVE"; "$TR" --target "$H" > /dev/null 2>&1
+mkdir -p "$O2/750_VAULT/03_NOTES" "$O2/200_PROJECTS/230_REPO/.git" "$O2/600_FINANCE/03_INVOICES"
+echo same > "$O2/750_VAULT/03_NOTES/same.md"; cp -p "$O2/750_VAULT/03_NOTES/same.md" "$H/700_KNOWLEDGE/720_NOTES/same.md"
+echo x > "$O2/200_PROJECTS/230_REPO/.git/x"
+drv() { "$TR" drive "$O2" --target "$H" --plain "$@"; }
+rm -f "$H/README.md" "$H/AGENTS.md" "$H/CLAUDE.md"
+expect_exit 0 "an old v1 drive that matches" drv; says "says so" "Both sides match"
+echo "only there" > "$O2/600_FINANCE/03_INVOICES/a.pdf"; echo "only here" > "$H/800_INBOX/b.txt"
+echo long > "$O2/750_VAULT/03_NOTES/d.md"; echo longer > "$H/700_KNOWLEDGE/720_NOTES/d.md"
+echo AAAA > "$O2/750_VAULT/03_NOTES/u.md"; echo BBBB > "$H/700_KNOWLEDGE/720_NOTES/u.md"; touch -t 202001010000 "$H/700_KNOWLEDGE/720_NOTES/u.md"
+echo CCCC > "$O2/750_VAULT/03_NOTES/v.md"; echo CCCC > "$H/700_KNOWLEDGE/720_NOTES/v.md"; touch -t 202001010000 "$H/700_KNOWLEDGE/720_NOTES/v.md"
+{ snapshot "$H"; snapshot "$O2"; } > "$SANDBOX/c1"; expect_exit 5 "differences" drv
+says "are counted" "1 the same, 1 only on the drive, 1 only here, 1 different, 2 to check."
+says "are named by their place here" "  600_FINANCE/620_INVOICES/a.pdf"
+expect_exit 5 "with --full" drv --full; says "contents decide" "2 the same, 1 only on the drive, 1 only here, 2 different, 0 to check."
+{ snapshot "$H"; snapshot "$O2"; } > "$SANDBOX/c2"; check "neither side is changed" cmp -s "$SANDBOX/c1" "$SANDBOX/c2"
+H2="$SANDBOX/CMP-COPY"; cp -Rp "$H" "$H2"; "$TR" update-docs --target "$H" > /dev/null 2>&1
+expect_exit 0 "a v2 copy that matches" "$TR" drive "$H2" --target "$H" --plain
+expect_exit 1 "no drive" "$TR" drive "$SANDBOX/nodrive" --target "$H"; says "asks whether it is connected" "Is the drive connected"
+
+echo "Duplicates"
+expect_exit 0 "none" "$TR" duplicates --target "$O2" --plain; says "says so" "No two files"
+U2="$SANDBOX/dup"; "$TR" --target "$U2" > /dev/null 2>&1; mkdir -p "$U2/800_INBOX/node_modules"
+printf '%02000d' 7 > "$U2/800_INBOX/big one.bin"; cp "$U2/800_INBOX/big one.bin" "$U2/700_KNOWLEDGE/Kopie ü.bin"; cp "$U2/800_INBOX/big one.bin" "$U2/800_INBOX/node_modules/c.bin"
+printf '%02000d' 8 > "$U2/800_INBOX/other.bin"; echo a > "$U2/800_INBOX/s1"; echo a > "$U2/800_INBOX/s2"; echo a > "$U2/800_INBOX/s3"; : > "$U2/800_INBOX/e1"; : > "$U2/800_INBOX/e2"
+snapshot "$U2" > "$SANDBOX/d1x"; expect_exit 0 "find them" "$TR" duplicates --target "$U2" --plain; snapshot "$U2" > "$SANDBOX/d2x"
+check "delete nothing" cmp -s "$SANDBOX/d1x" "$SANDBOX/d2x"
+says "two groups" "2 group(s) of equal files"
+says "umlauts and spaces" "  700_KNOWLEDGE/Kopie ü.bin"
+check "same size is not enough" test -z "$(grep "other.bin" "$OUT")"
+check "caches and empty files are left out" test -z "$(grep -E "node_modules|/e1" "$OUT")"
+check "largest first" test "$(grep -n "big one" "$OUT" | cut -d: -f1)" -lt "$(grep -n "INBOX/s1" "$OUT" | cut -d: -f1)"
+
+echo "Search"
+F="$SANDBOX/find"; "$TR" --target "$F" > /dev/null 2>&1; echo "The Boiler needs service" > "$F/700_KNOWLEDGE/720_NOTES/house.md"; echo x > "$F/300_PERSONAL/330_HOME/Boiler manual.pdf"; echo x > "$F/600_FINANCE/620_INVOICES/scan.pdf"; mkdir -p "$F/800_INBOX/.git"; echo boiler > "$F/800_INBOX/.git/boiler.md"
+mkdir "$SANDBOX/spot2"; { echo '#!/bin/bash'; echo "case \"\$3\" in kMDItemTextContent*service*) ;; kMDItemTextContent*) echo '$(cd "$F" && pwd -P)/600_FINANCE/620_INVOICES/scan.pdf'; echo '/elsewhere/secret.pdf' ;; esac"; } > "$SANDBOX/spot2/mdfind"; chmod +x "$SANDBOX/spot2/mdfind"
+look() { PATH="$SANDBOX/spot2:$PATH" "$TR" search "$@" --target "$F" --plain; }
+expect_exit 0 "search" look BOILER; says "by name" "  300_PERSONAL/330_HOME/Boiler manual.pdf"; says "in a note" "  700_KNOWLEDGE/720_NOTES/house.md"; says "in a PDF, through Spotlight" "  600_FINANCE/620_INVOICES/scan.pdf"
+says "each once" "1 by name, 2 by text."
+check "nothing from outside, nothing from .git" test -z "$(grep -E "secret|\.git" "$OUT")"
+expect_exit 0 "two words" look service boiler; says "both have to be there" "0 by name, 1 by text."
+expect_exit 0 "nothing there" look zebra; expect_exit 0 "odd characters" look '*"[\' ; says "are no problem" "Nothing found"
+expect_exit 2 "search without a word" "$TR" search
+
+echo "Agent rules check"
+A2="$SANDBOX/agentcheck"; "$TR" --target "$A2" > /dev/null 2>&1; for x in Good Lonely Old Bare; do "$TR" new-project "$x" --target "$A2" --no-projects > /dev/null 2>&1; done
+"$TR" template 201_GOOD software --target "$A2" > /dev/null 2>&1; echo rules > "$A2/200_PROJECTS/202_LONELY/CLAUDE.md"; echo rules > "$A2/200_PROJECTS/203_OLD/AGENTS.md"; echo mine > "$A2/200_PROJECTS/203_OLD/CLAUDE.md"
+mkdir "$SANDBOX/bin2"; printf '#!/bin/bash\n' > "$SANDBOX/bin2/claude"; chmod +x "$SANDBOX/bin2/claude"
+ag() { PATH="$SANDBOX/bin2:$PATH" "$TR" agents --target "$A2" --plain; }
+expect_exit 0 "check" ag; says "a project in order" "201_GOOD       rules in place"; says "only a CLAUDE.md" "202_LONELY     has only a CLAUDE.md"; says "a CLAUDE.md that hides the rules" "203_OLD        its CLAUDE.md does not load"
+says "projects without rules" "1 project(s) without rules"; says "Claude Code without the ask list" "not told to ask before Bash(rm *), Bash(mv *), Bash(git push *)"
+mkdir -p "$HOME/.claude"; echo '{ "permissions": { "ask": ["Bash(rm *)", "Bash(mv *)", "Bash(git push *)"] } }' > "$HOME/.claude/settings.json"
+expect_exit 0 "with the ask list" ag; says "is seen" "settings.json names rm, mv and git push"; rm -r "$HOME/.claude"
+rm "$A2/CLAUDE.md"; expect_exit 0 "root rules missing" ag; says "with the fix" "CLAUDE.md      missing. Run: ./bdos.sh update-docs"
+
+if [ -f "$HERE/make_package.sh" ] && command -v zip > /dev/null 2>&1 && command -v unzip > /dev/null 2>&1; then
+  echo "Installation package"
+  K2="$SANDBOX/pack"; mkdir "$K2"; (cd "$HERE" && tar cf - *.sh *.md *.example* docs) | (cd "$K2" && tar xf -)
+  mark="private$$mark"; for f in BDOS_PROJECTS.txt Brewfile notes.md; do echo "$mark" > "$K2/$f"; done
+  expect_exit 0 "build it" "$K2/make_package.sh"
+  mkdir "$SANDBOX/unpacked"; unzip -q "$K2"/dist/BDOS_v*.zip -d "$SANDBOX/unpacked"; PK="$(echo "$SANDBOX"/unpacked/BDOS_v*)"
+  check "nothing private in it" test -z "$(grep -rl "$mark" "$PK")"
+  sumtool="sha256sum"; if command -v shasum > /dev/null 2>&1; then sumtool="shasum -a 256"; fi
+  # shellcheck disable=SC2086
+  check "checksums match" bash -c "cd '$PK' && $sumtool -c SHA256SUMS"
+  echo x >> "$PK/README.md"
+  # shellcheck disable=SC2086
+  if (cd "$PK" && $sumtool -c SHA256SUMS > /dev/null 2>&1); then bad "damage is noticed"; else ok "damage is noticed"; fi
+  expect_exit 0 "installs from the package alone" "$PK/bdos.sh" --target "$SANDBOX/frompack"
+  check "starts with START_HERE" test -s "$PK/START_HERE.md"
+fi
+
 echo ""
 echo "Passed: $PASS   Failed: $FAIL"
 if [ "$FAIL" -gt 0 ]; then exit 1; fi

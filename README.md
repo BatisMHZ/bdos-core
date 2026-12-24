@@ -79,26 +79,11 @@ The same rules are written into `README.md` at the BDOS root on install, and the
 
 ## New Mac
 
-> [!IMPORTANT]
-> Keep the external drive unchanged until you have worked with the new Mac for a while. It is your way back.
+1. `./bdos.sh` builds the tree.
+2. `./bdos.sh import /Volumes/FSM-BDOS` shows what would be copied from your drive, `--apply` copies and checks it.
+3. `./bdos.sh setup` says what is still missing on this Mac.
 
-**Before you wipe the old Mac**
-
-- [ ] Copy everything you still need from `~/BDOS` to the external drive, and open a few files there.
-- [ ] Have a second backup, so the drive is not the only copy.
-- [ ] Push every Git project.
-- [ ] Save the list of apps: `brew bundle dump --file=/Volumes/FSM-BDOS/Brewfile`
-
-**On the new Mac**
-
-1. Finish Apple's setup, install updates, turn on FileVault and Time Machine.
-2. Get this folder from GitHub or the drive and run `./bdos.sh`.
-3. See what would be copied: `./bdos.sh import /Volumes/FSM-BDOS`
-4. Copy it: `./bdos.sh import /Volumes/FSM-BDOS --apply`
-5. Look through `800_INBOX/IMPORT_REVIEW`, then run `./bdos.sh verify`.
-6. Install [Homebrew](https://brew.sh), read your Brewfile, then install the apps: `./bdos.sh setup --brewfile /Volumes/FSM-BDOS/Brewfile --apply`
-7. See what is left to do: `./bdos.sh setup`
-8. Set up the agents, see [AI agents](#ai-agents).
+**[The full checklist](docs/NEW_MAC.md)**, with what to do before you wipe the old Mac and what to do if something goes wrong. For later: **[Daily use, alone and with AI agents](docs/DAILY_USE.md)**.
 
 ## Commands
 
@@ -115,8 +100,12 @@ The same rules are written into `README.md` at the BDOS root on install, and the
 | | `./bdos.sh new-project "Name"` | Add a project with the next free number |
 | | `./bdos.sh new-project "Name" --template software` | The same, with tasks, decisions and an AI handover |
 | | `./bdos.sh template 201_NAME software` | Add those files to a project you already have |
+| | `./bdos.sh search boiler invoice` | Find files by name and by the text inside them |
 | | `./bdos.sh archive 200_PROJECTS/203_NAME` | Archive a finished project, folder or file |
 | **Care** | `./bdos.sh verify` | Check nothing is missing or out of place |
+| | `./bdos.sh drive` | What is missing or different on the external drive (`--full` compares contents) |
+| | `./bdos.sh duplicates` | List files with the same content; deletes nothing |
+| | `./bdos.sh agents` | Check that every AI tool gets the rules |
 | | `./bdos.sh update-docs` | Refresh the rules in an existing tree |
 | | `./bdos.sh save-projects` | Record hand-made project folders in the list |
 
@@ -258,6 +247,8 @@ Back up before applying. Paths change, so anything that points into BDOS by path
 | `CHANGELOG.md` | What changed and why. |
 | `test_large.sh` | Imports 10,000 files and one 5 GB file in a throwaway folder. Run it by hand before a release. |
 | `archive_v1/` | The v1 documents and installers. Only personal paths were replaced. |
-| `docs/` | The picture above. |
+| `docs/` | The two guides and the picture above. |
+| `Brewfile.example` | The format of your own, private `Brewfile`. |
+| `make_package.sh` | Builds a zip for your drive, with checksums, that installs without GitHub. |
 
 </details>
