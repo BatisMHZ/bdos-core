@@ -18,9 +18,11 @@ esac
 trap 'rm -rf "$SANDBOX"' EXIT
 
 export HOME="$SANDBOX/home"
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$HOME/.gitconfig" # not this machine's Git settings
 WORK="$SANDBOX/work"
 mkdir -p "$HOME" "$WORK"
-cp "$HERE/bdos.sh" "$HERE/BDOS_PROJECTS.txt" "$WORK/"
+cp "$HERE/bdos.sh" "$WORK/"
+printf '# test list\n201_FINLYFLOW\n205_BDOS_FMS\n' > "$WORK/BDOS_PROJECTS.txt"
 RUN="$WORK/bdos.sh"
 LIST="$WORK/BDOS_PROJECTS.txt"
 OUT="$SANDBOX/out.txt"
@@ -460,7 +462,7 @@ echo "edited on the Mac" > "$N/300_PERSONAL/Family/tree.txt"
 expect_exit 5 "importing again" "$RUN" import "$I" --target "$N" --apply
 check "copies nothing twice" grep -q "^0 copied" "$OUT"
 check "a newer edit is not overwritten" test "$(cat "$N/300_PERSONAL/Family/tree.txt")" = "edited on the Mac"
-check "no half files" test -z "$(find "$N" -name '*.bdos-part' -o -name '*.unfinished')"
+check "no half files" test -z "$(find "$N" -name '.bdos-staging*' -o -name '*.unfinished')"
 
 echo "Import: interrupted, then repeated"
 N="$SANDBOX/newmac2"; "$RUN" --target "$N" > /dev/null 2>&1
@@ -468,18 +470,23 @@ mkdir -p "$SANDBOX/kill"
 { echo '#!/bin/bash'; echo "echo x >> '$SANDBOX/kill/n'"; echo "if [ \"\$(wc -l < '$SANDBOX/kill/n')\" -eq 5 ]; then : > \"\${@: -1}\"; kill -9 \$PPID; exit 1; fi"; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/kill/cp"
 chmod +x "$SANDBOX/kill/cp"
 (PATH="$SANDBOX/kill:$PATH" "$RUN" import "$I" --target "$N" --apply) > "$OUT" 2>&1
-check "it really stopped halfway" test -n "$(find "$N" -name '*.unfinished')" -a -n "$(find "$N" -name '*.bdos-part')"
+check "it really stopped halfway" test -n "$(find "$N" -name '*.unfinished')" -a -n "$(find "$N" -maxdepth 1 -name '.bdos-staging*')"
 expect_exit 5 "running it again finishes" "$RUN" import "$I" --target "$N" --apply
 check "nothing failed" grep -q "0 failed, 0 checksum mismatch" "$OUT"
-check "no half file left" test -z "$(find "$N" -name '*.bdos-part')"
+check "the left-over staging folder is gone" test -z "$(find "$N" -maxdepth 1 -name '.bdos-staging*')"
+check "no journal left open" test -z "$(find "$N" -name '*.unfinished')"
 
 echo "Import: damaged copies and unreadable files are noticed"
 N="$SANDBOX/newmac3"; "$RUN" --target "$N" > /dev/null 2>&1
 mkdir -p "$SANDBOX/bad"
-{ echo '#!/bin/bash'; echo "$(command -v cp) \"\$@\""; echo 'case "$2" in *app.ts) echo damaged > "$3" ;; esac'; } > "$SANDBOX/bad/cp"
+{ echo '#!/bin/bash'; echo "$(command -v cp) \"\$@\""; echo 'case "$2" in *app.ts) chmod u+w "$3"; echo damaged > "$3" ;; esac'; } > "$SANDBOX/bad/cp"
 chmod +x "$SANDBOX/bad/cp"
 (PATH="$SANDBOX/bad:$PATH" "$RUN" import "$I" --target "$N" --apply) > "$OUT" 2>&1
 check "a damaged copy is an error" test "$?" -eq 6 -a -n "$(grep "1 checksum mismatch" "$OUT")"
+check "and never gets the real name" test ! -e "$N/200_PROJECTS/201_FINLYFLOW/app.ts"
+check "but is in the manifest" grep -rq "^MISMATCH.*app.ts" "$N/000_SYSTEM/030_CHANGELOG"
+expect_exit 5 "importing again repairs it" "$RUN" import "$I" --target "$N" --apply
+check "with the right content" test "$(cat "$N/200_PROJECTS/201_FINLYFLOW/app.ts")" = "app"
 if [ "$(id -u)" -ne 0 ]; then
   chmod 000 "$I/600_FINANCE/03_INVOICES/2025"
   N="$SANDBOX/newmac4"; "$RUN" --target "$N" > /dev/null 2>&1
@@ -510,9 +517,6 @@ if [ "$(uname)" = "Darwin" ]; then
   check "extended attribute kept" test "$(xattr -p com.example.note "$N/800_INBOX/tagged.pdf")" = "hello"
   check "resource fork kept" test -n "$(xattr -px com.apple.ResourceFork "$N/800_INBOX/tagged.pdf")"
 fi
-echo half > "$N/800_INBOX/half"; mv "$N/800_INBOX/tagged.pdf" "$N/800_INBOX/tagged.pdf.bdos-part"
-"$RUN" import "$Q" --target "$N" --apply > "$OUT" 2>&1
-check "a left-over read-only part is replaced" test -f "$N/800_INBOX/tagged.pdf" -a ! -e "$N/800_INBOX/tagged.pdf.bdos-part"
 chmod -R u+w "$Q"
 
 echo "Import: full disk and disconnected drive"
@@ -527,9 +531,9 @@ check "too little space: refused" test "$?" -eq 1 -a -n "$(grep "not enough free
 snapshot "$N" > "$SANDBOX/f2"; check "before copying anything" cmp -s "$SANDBOX/f1" "$SANDBOX/f2"
 (PATH="$SANDBOX/enospc:$PATH" "$RUN" import "$I" --target "$N" --apply) > "$OUT" 2>&1
 check "disk fills up while copying: an error" test "$?" -eq 6
-check "no half files" test -z "$(find "$N" -name '*.bdos-part')"
+check "no half files" test -z "$(find "$N" -maxdepth 1 -name '.bdos-staging*')"
 (PATH="$SANDBOX/unplug:$PATH" "$RUN" import "$I" --target "$N" --apply) > "$OUT" 2>&1
-check "drive disconnected: stops at once" test "$?" -eq 6 -a "$(grep -c "FAILED" "$OUT")" -eq 1 -a -n "$(grep "disconnected" "$OUT")"
+check "drive disconnected: stops at once" test "$?" -eq 6 -a "$(grep -c "FAILED" "$OUT")" -eq 0 -a -n "$(grep "disconnected" "$OUT")"
 mv "$I.gone" "$I"
 expect_exit 5 "reconnected: finishes" "$RUN" import "$I" --target "$N" --apply
 check "with everything in place" grep -q "0 failed, 0 checksum mismatch" "$OUT"
@@ -553,6 +557,152 @@ if command -v git > /dev/null 2>&1; then
   expect_exit 5 "newer commits on the Mac: left alone" "$RUN" import "$G" --target "$N" --apply
   check "still intact" test -z "$(git -C "$N/200_PROJECTS/210_REPO" status --porcelain 2>&1)"
 fi
+if command -v git > /dev/null 2>&1; then
+  N="$SANDBOX/newmac8"; "$RUN" --target "$N" > /dev/null 2>&1; cp -Rp "$R" "$N/200_PROJECTS/210_REPO"
+  git -C "$R" tag only-on-the-drive; git -C "$N/200_PROJECTS/210_REPO" status > /dev/null 2>&1
+  snapshot "$N/200_PROJECTS/210_REPO" > "$SANDBOX/r1"
+  expect_exit 5 "something only on the drive's repository: left alone" "$RUN" import "$G" --target "$N" --apply
+  snapshot "$N/200_PROJECTS/210_REPO" > "$SANDBOX/r2"; check "nothing was mixed in" cmp -s "$SANDBOX/r1" "$SANDBOX/r2"
+  G="$SANDBOX/wtdrive"; mkdir -p "$G/200_PROJECTS/211_TREE"; echo "gitdir: /old/mac/repo/.git/worktrees/x" > "$G/200_PROJECTS/211_TREE/.git"
+  N="$SANDBOX/newmac9"; "$RUN" --target "$N" > /dev/null 2>&1
+  expect_exit 0 "a linked worktree" "$RUN" import "$G" --target "$N" --apply
+  check "is pointed out" grep -q "git worktree repair" "$OUT"
+  echo "gitdir: /new/mac/repo/.git/worktrees/x" > "$N/200_PROJECTS/211_TREE/.git"; echo f > "$G/200_PROJECTS/211_TREE/f"
+  expect_exit 5 "a repaired worktree is left alone" "$RUN" import "$G" --target "$N" --apply
+  check "as a whole" test ! -e "$N/200_PROJECTS/211_TREE/f"
+fi
+
+echo "Import: findings of the code review"
+K="$SANDBOX/reviewdrive"; mkdir -p "$K/800_INBOX/tagged" "$K/300_PERSONAL/private/deep"; echo doc > "$K/800_INBOX/doc"; mkfifo "$K/800_INBOX/pipe"
+echo s > "$K/300_PERSONAL/private/deep/s"; echo t > "$K/800_INBOX/tagged/t"; chmod 700 "$K/300_PERSONAL/private"
+if [ "$(uname)" = "Darwin" ]; then
+  xattr -wx com.apple.metadata:_kMDItemUserTags 62706C697374 "$K/800_INBOX/tagged"; echo lock > "$K/800_INBOX/locked"; chflags uchg "$K/800_INBOX/locked"
+fi
+touch -t 201901010000 "$K/300_PERSONAL/private/deep" "$K/300_PERSONAL/private" "$K/800_INBOX/tagged"
+N="$SANDBOX/newmac10"; "$RUN" --target "$N" > /dev/null 2>&1; echo mine > "$N/800_INBOX/doc.bdos-part"; mkdir "$N/.bdos-staging.mine"; echo mine > "$N/.bdos-staging.mine/f"
+expect_exit 0 "import" "$RUN" import "$K" --target "$N" --apply
+check "a file of yours named .bdos-part is kept" test "$(cat "$N/800_INBOX/doc.bdos-part")" = "mine"
+check "so is a folder that only looks like staging" test -f "$N/.bdos-staging.mine/f"
+check "a pipe is reported" grep -q "800_INBOX/pipe" "$OUT"
+check "and in the manifest" grep -rq "not imported (socket, pipe or device).*800_INBOX/pipe" "$N/000_SYSTEM/030_CHANGELOG"
+check "folder dates kept" test -n "$(find "$N/300_PERSONAL/private" -maxdepth 0 -mtime +300)" -a -n "$(find "$N/300_PERSONAL/private/deep" -maxdepth 0 -mtime +300)"
+check "a private folder stays private" test "$(ls -ld "$N/300_PERSONAL/private" | cut -c 1-10)" = "drwx------"
+if [ "$(uname)" = "Darwin" ]; then
+  check "folder tags kept" test "$(xattr -px com.apple.metadata:_kMDItemUserTags "$N/800_INBOX/tagged" | tr -d ' \n')" = "62706C697374"
+  check "a locked file arrives, still locked" test "$(cat "$N/800_INBOX/locked")" = "lock" -a "$(stat -f %Sf "$N/800_INBOX/locked")" = "uchg"
+  chflags uchg "$K/800_INBOX/locked"; chflags nouchg "$K/800_INBOX/locked" "$N/800_INBOX/locked"
+fi
+mkdir "$SANDBOX/race"
+{ echo '#!/bin/bash'; echo "case \"\$2\" in */newmac11/800_INBOX/doc) echo other > \"\$(dirname \"\$2\")/doc\" ;; esac"; echo "exec $(command -v link) \"\$@\""; } > "$SANDBOX/race/link"; chmod +x "$SANDBOX/race/link"
+N="$SANDBOX/newmac11"; "$RUN" --target "$N" > /dev/null 2>&1
+(PATH="$SANDBOX/race:$PATH" "$RUN" import "$K" --target "$N" --apply) > "$OUT" 2>&1
+check "a file that appears at the last moment wins" test "$(cat "$N/800_INBOX/doc")" = "other"
+check "and ours goes to review" test "$(cat "$N/800_INBOX/IMPORT_REVIEW/800_INBOX/doc")" = "doc"
+{ echo '#!/bin/bash'; echo 'exit 1'; } > "$SANDBOX/race/link"
+N="$SANDBOX/newmac12"; "$RUN" --target "$N" > /dev/null 2>&1
+(PATH="$SANDBOX/race:$PATH" "$RUN" import "$K" --target "$N" --apply) > "$OUT" 2>&1
+check "works on a drive without hard links" test "$?" -eq 0 -a "$(cat "$N/800_INBOX/doc")" = "doc"
+echo "changed" > "$K/800_INBOX/doc"
+(PATH="$SANDBOX/race:$PATH" "$RUN" import "$K" --target "$N" --apply) > "$OUT" 2>&1
+check "and overwrites nothing there" test "$(cat "$N/800_INBOX/doc")" = "doc" -a "$(cat "$N/800_INBOX/IMPORT_REVIEW/800_INBOX/doc")" = "changed"
+
+echo "Links inside the tree's own folders"
+for d in 000_SYSTEM/030_CHANGELOG 900_ARCHIVE/000_SYSTEM; do
+  N="$SANDBOX/inner_${d%%/*}"; "$RUN" --target "$N" > /dev/null 2>&1; rm -rf "${N:?}/$d"; ln -s "$OUTSIDE" "$N/$d"
+  for c in "install" "new-project X" "update-docs" "import $K --apply"; do
+    # shellcheck disable=SC2086
+    expect_exit 1 "$d is a link: ${c%% *} refuses" "$RUN" $c --target "$N"
+  done
+done
+N="$SANDBOX/dangling"; mkdir "$N"; ln -s "$OUTSIDE/README.md" "$N/README.md"; "$RUN" --target "$N" --force > /dev/null 2>&1
+check "a README link that leads nowhere is not followed" test "$(ls "$OUTSIDE")" = "keep.md"
+
+echo "Import: killed at every stage"
+J="$SANDBOX/killdrive"; mkdir -p "$J/750_VAULT/03_NOTES/sub" "$J/750_VAULT/05_PLAYBOOKS" "$J/000_SYSTEM/04_SOPS" "$J/200_PROJECTS/220_KILL/empty"
+for f in 1 2 3 4 5 6; do echo "note $f" > "$J/750_VAULT/03_NOTES/sub/$f.md"; done
+echo a > "$J/000_SYSTEM/04_SOPS/x.md"; echo b > "$J/750_VAULT/05_PLAYBOOKS/x.md"; ln -s 1.md "$J/750_VAULT/03_NOTES/sub/link.md"
+touch -t 201901010000 "$J/750_VAULT/03_NOTES/sub"
+result() { (cd "$1" && find . ! -path './000_SYSTEM/030_CHANGELOG/*' | sort; find . -type f ! -path './000_SYSTEM/030_CHANGELOG/*' ! -name README.md -exec cksum {} + | sort); }
+N="$SANDBOX/killref"; "$RUN" --target "$N" > /dev/null 2>&1; "$RUN" import "$J" --target "$N" --apply > /dev/null 2>&1; result "$N" > "$SANDBOX/killref.txt"
+hashtool=sha256sum; if command -v shasum > /dev/null 2>&1; then hashtool=shasum; fi
+kill_at() { # kill_at <description> <tool> <which call> : kills BDOS when it makes that call
+  local dir="$SANDBOX/killat" real; real="$(command -v "$2")"
+  rm -rf "$dir"; mkdir "$dir"; N="$SANDBOX/killed"; rm -rf "$N"; "$RUN" --target "$N" > /dev/null 2>&1
+  { echo '#!/bin/bash'; echo "echo x >> '$dir/n'"
+    echo "if [ \"\$(wc -l < '$dir/n')\" -eq $3 ]; then touch '$dir/hit'; kill -9 \"\$(cat '$N/.bdos-lock/pid')\"; exit 1; fi"
+    echo "exec '$real' \"\$@\""; } > "$dir/$2"
+  chmod +x "$dir/$2"
+  (PATH="$dir:$PATH" "$RUN" import "$J" --target "$N" --apply) > /dev/null 2>&1
+  check "$1: killed there" test -f "$dir/hit" -a -d "$N/.bdos-lock"
+  expect_exit 5 "$1: running it again finishes" "$RUN" import "$J" --target "$N" --apply
+  result "$N" > "$SANDBOX/killed.txt"
+  check "$1: same result as without the interruption" cmp -s "$SANDBOX/killref.txt" "$SANDBOX/killed.txt"
+  check "$1: every file is in a manifest" test "$(cat "$N"/000_SYSTEM/030_CHANGELOG/*_import_*.tsv | awk -F'\t' '$1 ~ /^(copied|identical|review)$/ { print $3 }' | sort -u | wc -l)" -eq 8
+  check "$1: folder date kept" test -n "$(find "$N/700_KNOWLEDGE/720_NOTES/sub" -maxdepth 0 -mtime +300)"
+}
+kill_at "while copying" cp 4
+kill_at "copied, not yet checked" "$hashtool" 1
+kill_at "checked, not yet named" link 2
+kill_at "half of the names given" link 6
+kill_at "during the last check" stat 4
+kill_at "while setting folder dates" touch 1
+kill_at "just before the manifest" mv 1
+
+echo "Two commands at the same time"
+N="$SANDBOX/two"; "$RUN" --target "$N" > /dev/null 2>&1; mkdir "$SANDBOX/slow"
+{ echo '#!/bin/bash'; echo 'sleep 2'; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/slow/cp"; chmod +x "$SANDBOX/slow/cp"
+(PATH="$SANDBOX/slow:$PATH" "$RUN" import "$J" --target "$N" --apply) > "$SANDBOX/two.txt" 2>&1 &
+first=$!; tries=0
+while [ ! -s "$N/.bdos-lock/pid" ] && [ "$tries" -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
+expect_exit 1 "a second import is refused" "$RUN" import "$J" --target "$N" --apply
+check "and says why" grep -q "another BDOS command" "$OUT"
+expect_exit 1 "so is a new project" "$RUN" new-project "Second" --target "$N"
+expect_exit 0 "looking is allowed" "$RUN" status --target "$N"
+wait "$first"; check "the first one finishes undisturbed" test "$?" -eq 5
+result "$N" > "$SANDBOX/two.res"; check "with the right result" cmp -s "$SANDBOX/killref.txt" "$SANDBOX/two.res"
+check "the lock is gone" test ! -e "$N/.bdos-lock"
+mkdir "$N/.bdos-lock"; echo 999999 > "$N/.bdos-lock/pid"
+expect_exit 0 "a lock left by a killed command does not block" "$RUN" --target "$N"
+mkdir "$N/.bdos-lock"; expect_exit 0 "nor does an empty one" "$RUN" --target "$N"
+check "nothing is left behind" test -z "$(find "$N" -maxdepth 1 -name '.bdos-lock.old*')"
+names="$SANDBOX/names"; "$RUN" --target "$names" > /dev/null 2>&1
+for p in A B C D; do ("$RUN" new-project "Race $p" --target "$names" > /dev/null 2>&1) & done; wait
+check "simultaneous new projects are all created" test "$(find "$names/200_PROJECTS" -name '*_RACE_*' | wc -l)" -eq 4
+check "and never share a number" test -z "$(find "$names/200_PROJECTS" -mindepth 1 -maxdepth 1 -type d | sed 's|.*/||; s|_.*||' | sort | uniq -d)"
+
+echo "Import leaves the standard folders usable"
+Z="$SANDBOX/strictdrive"; mkdir -p "$Z/700_KNOWLEDGE/720_NOTES/mine" "$Z/300_PERSONAL/320_HEALTH"; echo n > "$Z/700_KNOWLEDGE/720_NOTES/mine/n"; echo h > "$Z/300_PERSONAL/320_HEALTH/h"
+chmod 500 "$Z/700_KNOWLEDGE/720_NOTES/mine" "$Z/700_KNOWLEDGE/720_NOTES" "$Z/300_PERSONAL/320_HEALTH"; touch -t 201901010000 "$Z/300_PERSONAL/320_HEALTH"
+N="$SANDBOX/newmac13"; "$RUN" --target "$N" > /dev/null 2>&1
+modes() { (cd "$N" && find . -mindepth 1 -maxdepth 2 -type d ! -path './900_ARCHIVE/*' ! -path './800_INBOX/*' -exec ls -ldn {} + | awk '{ print $1, $3, $4, $NF }' | sort -k 4); }
+modes > "$SANDBOX/m1"; expect_exit 0 "import from very strict folders" "$RUN" import "$Z" --target "$N" --apply; modes > "$SANDBOX/m2"
+check "permissions of standard folders unchanged" cmp -s "$SANDBOX/m1" "$SANDBOX/m2"
+check "their dates are not turned back" test -z "$(find "$N/300_PERSONAL/320_HEALTH" -maxdepth 0 -mtime +300)"
+check "new folders stay writable for you, private for others" test "$(ls -ld "$N/700_KNOWLEDGE/720_NOTES/mine" | cut -c 1-10)" = "drwx------"
+expect_exit 0 "maintenance still works" "$RUN" verify --target "$N" --strict
+chmod -R u+w "$Z"
+
+echo "The private project list"
+Y="$SANDBOX/lists"; mkdir -p "$Y/tool"; cp "$RUN" "$Y/tool/bdos.sh"; N="$Y/tree"
+expect_exit 0 "install without any list" "$Y/tool/bdos.sh" --target "$N"
+check "no projects, no list invented" test -z "$(ls "$N/200_PROJECTS")" -a ! -e "$Y/tool/BDOS_PROJECTS.txt"
+printf '201_ONE\n202_TWO\n' > "$Y/tool/BDOS_PROJECTS.txt"; "$Y/tool/bdos.sh" --target "$N" > /dev/null 2>&1
+check "the tree keeps a copy" cmp -s "$Y/tool/BDOS_PROJECTS.txt" "$N/000_SYSTEM/BDOS_PROJECTS.txt"
+rm "$Y/tool/BDOS_PROJECTS.txt"; rmdir "$N/200_PROJECTS/202_TWO"
+expect_exit 0 "list lost, for example by switching branches" "$Y/tool/bdos.sh" --target "$N"
+check "projects come from the copy" test -d "$N/200_PROJECTS/202_TWO"
+"$Y/tool/bdos.sh" new-project Three --target "$N" > /dev/null 2>&1
+check "new projects are still recorded" grep -q "^203_THREE" "$N/000_SYSTEM/BDOS_PROJECTS.txt"
+
+echo "Look"
+"$Y/tool/bdos.sh" status --target "$N" > "$OUT" 2>&1; check "plain text in a pipe" test -z "$(LC_ALL=C tr -d '\11\12\15\40-\176' < "$OUT")"
+BDOS_PRETTY=1 "$Y/tool/bdos.sh" status --target "$N" > "$OUT" 2>&1; check "colour in a terminal" grep -q "$(printf '\033')\[1m" "$OUT"
+BDOS_PRETTY=1 "$Y/tool/bdos.sh" status --target "$N" --plain > "$OUT" 2>&1; check "--plain switches it off" test -z "$(grep "$(printf '\033')" "$OUT")"
+for c in status verify --help "import $J" "new-project Pretty" "archive 200_PROJECTS/202_TWO"; do
+  # shellcheck disable=SC2086
+  BDOS_PRETTY=1 "$Y/tool/bdos.sh" $c --target "$N" > "$OUT" 2>&1; check "pretty: ${c%% *}" test "$?" -eq 0 -a -s "$OUT"
+done
+
 expect_exit 1 "source inside the target" "$RUN" import "$N/200_PROJECTS" --target "$N"
 expect_exit 1 "target inside the source" "$RUN" import "$SANDBOX" --target "$N"
 expect_exit 1 "missing source" "$RUN" import "$SANDBOX/nope" --target "$N"

@@ -161,6 +161,79 @@ V1_DOCS_ARCHIVE="900_ARCHIVE/000_SYSTEM/BDOS_V1_DOCS"
 CURRENT_YEAR="$(date +%Y)"
 
 # ---------------------------------------------------------------------------
+# Look. In a terminal: colour and symbols. In a pipe, a log or for an agent:
+# the same words as plain text. NO_COLOR and --plain switch the look off.
+# ---------------------------------------------------------------------------
+PRETTY=0      # standard output is a terminal
+PRETTY_ERR=0  # error output is a terminal
+BAR_OPEN=0    # a progress bar is on the current line
+PAINTED=""
+if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+  if [ -t 1 ]; then PRETTY=1; fi
+  if [ -t 2 ]; then PRETTY_ERR=1; fi
+fi
+if [ -n "${BDOS_PRETTY:-}" ]; then PRETTY=1; PRETTY_ERR=1; fi
+ESC="$(printf '\033')"
+RST="${ESC}[0m"; BOLD="${ESC}[1m"; DIM="${ESC}[2m"
+RED="${ESC}[31m"; GREEN="${ESC}[32m"; YELLOW="${ESC}[33m"; BLUE="${ESC}[34m"
+
+paint() { # sets PAINTED to the decorated form of one plain line
+  local line="$1" word rest
+  if [ -n "${TARGET:-}" ] && [ "$TARGET" != "/" ]; then
+    case "$line" in "Target: "*|"From: "*|*"./$SCRIPT_NAME "*) ;; *) line="${line//"$TARGET/"/}"; line="${line//" $HOME/"/ ~/}" ;; esac
+  fi
+  case "$line" in
+    "BDOS v"*" - "*) PAINTED="${BOLD}${BLUE}BDOS${RST} ${DIM}${BDOS_VERSION}${RST}  ${BOLD}${line#* - }${RST}" ;;
+    "Target: "*|"From: "*|"Manifest: "*)
+      word="${line%%:*}"; rest="${line#*:}"; rest="${rest#"${rest%%[! ]*}"}"
+      case "$rest" in "$HOME"/*) rest="~${rest#"$HOME"}" ;; esac
+      PAINTED="${DIM}${word}  ${rest}${RST}" ;;
+    "  Inbox "*|"  Projects "*|"  Structure "*)
+      word="${line#  }"; rest="${word#* }"; word="${word%% *}"; rest="${rest#"${rest%%[! ]*}"}"
+      case "$rest" in
+        *"time to sort"*|*missing*|*"old v1"*) PAINTED="  ${YELLOW}!${RST} " ;;
+        *) PAINTED="  ${GREEN}✓${RST} " ;;
+      esac
+      PAINTED="$PAINTED${BOLD}$(printf '%-11s' "$word")${RST}$rest" ;;
+    "  created "*|"  wrote "*|"  moved "*|"  listed "*|"  kept "*|"  removed "*)
+      word="${line#  }"; rest="${word#* }"; word="${word%% *}"; rest="${rest#"${rest%%[! ]*}"}"
+      PAINTED="  ${GREEN}✓${RST} ${DIM}$(printf '%-8s' "$word")${RST}${rest//  ->  / ${DIM}→${RST} }" ;;
+    "  would "*|"  move "*|"  remove empty "*) PAINTED="  ${BLUE}○${RST} ${line#  }"; PAINTED="${PAINTED//  ->  / ${DIM}→${RST} }" ;;
+    "  note "*) rest="${line#  note}"; PAINTED="  ${BLUE}•${RST} ${rest#"${rest%%[! ]*}"}" ;;
+    "  MISSING "*|"  FAILED "*|"  MISMATCH "*)
+      word="${line#  }"; rest="${word#* }"; word="${word%% *}"
+      PAINTED="  ${RED}✗ $(printf '%-9s' "$word")${RST}${rest#"${rest%%[! ]*}"}" ;;
+    "  STRAY "*|"  NAMING "*|"  CONFLICT "*|"  review "*|"  link "*|"  skipped "*)
+      word="${line#  }"; rest="${word#* }"; word="${word%% *}"
+      PAINTED="  ${YELLOW}! $(printf '%-9s' "$word")${RST}${rest#"${rest%%[! ]*}"}" ;;
+    "Done."*|"BDOS is complete"*|"Every copy matches its original. The source"*|*"already up to date.") PAINTED="${GREEN}✓${RST} ${BOLD}$line${RST}" ;;
+    "ERROR:"*|"SAFETY ABORT:"*|"STOP:"*|"STOPPED:"*|"NOT "*) PAINTED="${RED}✗ ${BOLD}$line${RST}" ;;
+    "Dry run"*|"Plan:"*) PAINTED="${BLUE}○${RST} ${BOLD}$line${RST}" ;;
+    *"  ->  "*) PAINTED="${line//  ->  /  ${DIM}→${RST}  }" ;;
+    *) PAINTED="$line" ;;
+  esac
+}
+
+close_bar() { if [ "$BAR_OPEN" -eq 1 ]; then printf '\r%s[K' "$ESC"; BAR_OPEN=0; fi; }
+log() {
+  if [ "$PRETTY" -eq 1 ]; then close_bar; paint "$1"; printf '%s\n' "$PAINTED"; else printf '%s\n' "$1"; fi
+}
+warn() {
+  if [ "$PRETTY_ERR" -eq 1 ]; then close_bar; paint "$1"; printf '%s\n' "$PAINTED" >&2; else printf '%s\n' "$1" >&2; fi
+}
+log_lines() { local l; while IFS= read -r l; do log "$l"; done; } # the same for a pipe
+
+progress_bar() { # progress_bar <word> <files> <of files> <bytes> <of bytes>
+  local percent=100 filled bar="" i
+  if [ "$5" -gt 0 ]; then percent=$(($4 * 50 / $5 + $2 * 50 / $3)); fi
+  filled=$((percent * 24 / 100))
+  for ((i = 0; i < 24; i++)); do if [ "$i" -lt "$filled" ]; then bar="$bar━"; else bar="$bar─"; fi; done
+  printf '\r%s[K  %s%s%s %3d%%  %s%s %d of %d files, %d of %d MB%s' "$ESC" "$BLUE" "$bar" "$RST" "$percent" \
+    "$DIM" "$1" "$2" "$3" "$(($4 / 1000000))" "$(($5 / 1000000))" "$RST"
+  BAR_OPEN=1
+}
+
+# ---------------------------------------------------------------------------
 # Arguments
 # ---------------------------------------------------------------------------
 TARGET="$HOME/BDOS"
@@ -180,36 +253,46 @@ FORCE=0
 STRICT=0
 
 usage() {
-  cat <<USAGE
-$SCRIPT_NAME - BDOS v$BDOS_VERSION
+  local line
+  while IFS= read -r line; do
+    if [ "$PRETTY" -eq 1 ]; then
+      case "$line" in
+        "BDOS "*) line="${BOLD}${BLUE}BDOS${RST} ${DIM}${line#BDOS }${RST}" ;;
+        "  "[a-z-]*) line="  ${GREEN}${line:2:24}${RST}${line:26}" ;;
+        [A-Z]*) line="${BOLD}$line${RST}" ;;
+      esac
+    fi
+    printf '%s\n' "$line"
+  done <<USAGE
+BDOS $BDOS_VERSION, Batis Digital Operating System
 
-New Mac, one command:
-  ./$SCRIPT_NAME                     Build the complete BDOS tree at ~/BDOS
+Start
+  install                 Build ~/BDOS, or repair it. Also what a plain ./$SCRIPT_NAME does.
+  import <folder>         Show how a drive or an older BDOS (v1 or v2) would be copied in.
+                          With --apply: copy it. The source is only read, and every
+                          copy is checked against its original.
 
-Commands:
-  install                 (default) Create whatever is missing. Safe to re-run.
-  verify                  Report missing and out-of-place folders. Changes nothing.
+Every day
   status                  Inbox, projects and structure at a glance.
   new-project "Name"      Create the next numbered project folder.
-  archive <folder>        Move a file or folder to 900_ARCHIVE, keeping its path
-                          (200_PROJECTS/203_X -> 900_ARCHIVE/200_PROJECTS/203_X).
-  save-projects           Record project folders found on disk in BDOS_PROJECTS.txt.
-  import <folder>         Show how a drive or an older BDOS (v1 or v2) would be
-                          copied into this tree. Add --apply to do it. The source
-                          is only read; every copy is checked against its original.
-  update-docs             Replace README.md and AGENTS.md in the tree with the current
-                          version. The old ones are kept in 900_ARCHIVE.
-  upgrade                 Legacy: show how a v1 tree would be reorganised in place.
-                          Add --apply to do it.
+  archive <folder>        Move a file or folder to 900_ARCHIVE, keeping its path.
 
-Options:
-  --target <path>         BDOS root. Default: ~/BDOS
-                          (external drive: --target /Volumes/FSM-BDOS)
-  --dry-run               install / new-project / archive / update-docs: show, change nothing.
-  --apply                 import / upgrade: actually do it.
+Care
+  verify                  Report missing and out-of-place folders. Changes nothing.
+  update-docs             Bring README.md and AGENTS.md in the tree up to date.
+                          The old ones are kept in 900_ARCHIVE.
+  save-projects           Record the project folders on disk in BDOS_PROJECTS.txt.
+  upgrade                 Legacy: show how a v1 tree would be reorganised in place.
+                          With --apply: do it.
+
+Options
+  --target <path>         BDOS root. Default: ~/BDOS. Drive: /Volumes/FSM-BDOS
+  --apply                 import, upgrade: actually do it.
+  --dry-run               install, new-project, archive, update-docs: only show.
   --list                  import: show every file instead of a summary.
   --strict                verify: exit 4 if anything is out of place.
-  --projects-file <file>  Project list. Default: BDOS_PROJECTS.txt next to this script.
+  --plain                 No colour or symbols (automatic in pipes and logs).
+  --projects-file <file>  Use another project list.
   --no-projects           install: skip the project list.
   --no-docs               install: skip README.md, AGENTS.md, CLAUDE.md and the run log.
   --force                 install: allow a non-empty folder that is not a BDOS root.
@@ -219,7 +302,7 @@ USAGE
 
 need_value() {
   if [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
-    echo "ERROR: $1 needs a value." >&2
+    warn "ERROR: $1 needs a value."
     exit 2
   fi
 }
@@ -232,26 +315,27 @@ while [ "$#" -gt 0 ]; do
     --apply)         APPLY=1; shift ;;
     --strict)        STRICT=1; shift ;;
     --list)          LIST_FILES=1; shift ;;
+    --plain)         PRETTY=0; PRETTY_ERR=0; shift ;;
     --no-projects)   WITH_PROJECTS=0; shift ;;
     --no-docs)       WITH_DOCS=0; shift ;;
     --force)         FORCE=1; shift ;;
     --version)       echo "$BDOS_VERSION"; exit 0 ;;
     --help|-h|help)  usage; exit 0 ;;
     install|verify|status|save-projects|update-docs|upgrade)
-      if [ -n "$COMMAND" ]; then echo "ERROR: one command at a time." >&2; exit 2; fi
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       COMMAND="$1"; shift ;;
     new-project)
-      if [ -n "$COMMAND" ]; then echo "ERROR: one command at a time." >&2; exit 2; fi
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       need_value "$@"; COMMAND="new-project"; NEW_PROJECT_NAME="$2"; shift 2 ;;
     archive)
-      if [ -n "$COMMAND" ]; then echo "ERROR: one command at a time." >&2; exit 2; fi
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       need_value "$@"; COMMAND="archive"; ARCHIVE_ITEM="$2"; shift 2 ;;
     import)
-      if [ -n "$COMMAND" ]; then echo "ERROR: one command at a time." >&2; exit 2; fi
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       need_value "$@"; COMMAND="import"; IMPORT_SOURCE="$2"; shift 2 ;;
     *)
-      echo "Unknown argument: $1" >&2
-      echo "Run ./$SCRIPT_NAME --help for usage." >&2
+      warn "Unknown argument: $1"
+      warn "Run ./$SCRIPT_NAME --help for usage."
       exit 2
       ;;
   esac
@@ -259,11 +343,11 @@ done
 [ -n "$COMMAND" ] || COMMAND="install"
 
 if [ "$APPLY" -eq 1 ] && [ "$COMMAND" != "upgrade" ] && [ "$COMMAND" != "import" ]; then
-  echo "ERROR: --apply only goes with import and upgrade." >&2
+  warn "ERROR: --apply only goes with import and upgrade."
   exit 2
 fi
 if [ "$DRY_RUN" -eq 1 ] && [ "$APPLY" -eq 1 ]; then
-  echo "ERROR: --dry-run and --apply contradict each other." >&2
+  warn "ERROR: --dry-run and --apply contradict each other."
   exit 2
 fi
 
@@ -290,34 +374,34 @@ done
 TARGET_UPPER="$(printf '%s' "$TARGET" | tr '[:lower:]' '[:upper:]')"
 case "$TARGET_UPPER" in
   */DDOS*)
-    echo "SAFETY ABORT: target '$TARGET' touches the legacy DDOS tree." >&2
+    warn "SAFETY ABORT: target '$TARGET' touches the legacy DDOS tree."
     exit 1
     ;;
 esac
 case "$TARGET" in
   */..|*/../*|*/.|*/./*)
-    echo "SAFETY ABORT: target '$TARGET' contains '.' or '..' segments. Give the plain path." >&2
+    warn "SAFETY ABORT: target '$TARGET' contains '.' or '..' segments. Give the plain path."
     exit 1
     ;;
 esac
 HOME_CLEAN="${HOME%/}"
 case "$TARGET" in
   /|"$HOME_CLEAN"|/Users|/Volumes|/System|/System/*|/Library|/Library/*|/Applications|/Applications/*|/usr|/usr/*|/bin|/sbin|/etc|/var|/private|/tmp|/home|/root|"$HOME_CLEAN"/Library|"$HOME_CLEAN"/Library/*|"$HOME_CLEAN"/Desktop|"$HOME_CLEAN"/Documents|"$HOME_CLEAN"/Downloads)
-    echo "SAFETY ABORT: refusing to use '$TARGET' as a BDOS root." >&2
-    echo "Use a dedicated folder such as ~/BDOS or /Volumes/<drive>." >&2
+    warn "SAFETY ABORT: refusing to use '$TARGET' as a BDOS root."
+    warn "Use a dedicated folder such as ~/BDOS or /Volumes/<drive>."
     exit 1
     ;;
 esac
 if [ -e "$TARGET" ] && [ ! -d "$TARGET" ]; then
-  echo "SAFETY ABORT: target '$TARGET' exists and is not a folder." >&2
+  warn "SAFETY ABORT: target '$TARGET' exists and is not a folder."
   exit 1
 fi
 if [ "$COMMAND" != "install" ] && [ ! -d "$TARGET" ]; then
-  echo "ERROR: '$TARGET' does not exist. Run ./$SCRIPT_NAME first to install BDOS." >&2
+  warn "ERROR: '$TARGET' does not exist. Run ./$SCRIPT_NAME first to install BDOS."
   exit 1
 fi
 if [ "$PROJECTS_FILE_EXPLICIT" -eq 1 ] && [ ! -f "$PROJECTS_FILE" ] && [ "$COMMAND" != "save-projects" ]; then
-  echo "ERROR: project list '$PROJECTS_FILE' not found." >&2
+  warn "ERROR: project list '$PROJECTS_FILE' not found."
   exit 2
 fi
 
@@ -327,7 +411,15 @@ case "$COMMAND" in
   *)
     for zone_path in "$TARGET"/[0-9][0-9][0-9]_*; do
       if [ -L "$zone_path" ]; then
-        echo "SAFETY ABORT: '$zone_path' is a link to another place. Nothing was changed." >&2
+        warn "SAFETY ABORT: '$zone_path' is a link to another place. Nothing was changed."
+        exit 1
+      fi
+    done
+    # The folders this tool itself writes into.
+    for zone_path in 000_SYSTEM/030_CHANGELOG 600_FINANCE/650_TAX 800_INBOX/IMPORT_REVIEW 900_ARCHIVE/000_SYSTEM \
+        900_ARCHIVE/000_SYSTEM/BDOS_DOCS "$V1_DOCS_ARCHIVE"; do
+      if [ -L "$TARGET/$zone_path" ]; then
+        warn "SAFETY ABORT: '$TARGET/$zone_path' is a link to another place. Nothing was changed."
         exit 1
       fi
     done
@@ -347,16 +439,14 @@ REMOVED_COUNT=0
 CONFLICT_COUNT=0
 UPGRADE_LOG=""
 
-log()  { printf '%s\n' "$1"; }
-detail() { if [ "$COMMAND" != "status" ]; then printf '%s\n' "$1"; fi; } # findings; status only counts them
-warn() { printf '%s\n' "$1" >&2; }
+detail() { if [ "$COMMAND" != "status" ]; then log "$1"; fi; } # findings; status only counts them
 timestamp() { date '+%Y-%m-%d %H:%M %Z'; }
 
 # Things macOS creates on its own; they never count as content.
 is_housekeeping() {
   # shellcheck disable=SC2016
   case "$1" in
-    .DS_Store|.Spotlight-V100|.fseventsd|.Trashes|.TemporaryItems|.DocumentRevisions-V100|.VolumeIcon.icns|.localized|.apdisk|.com.apple.timemachine.donotpresent|'$RECYCLE.BIN'|'System Volume Information')
+    .DS_Store|.Spotlight-V100|.fseventsd|.Trashes|.TemporaryItems|.DocumentRevisions-V100|.VolumeIcon.icns|.localized|.apdisk|.com.apple.timemachine.donotpresent|.bdos-lock|'$RECYCLE.BIN'|'System Volume Information')
       return 0 ;;
   esac
   return 1
@@ -462,9 +552,10 @@ ensure_dir() {
 # Write a file only if it does not exist yet. Content comes from stdin.
 write_once() {
   local file="$1"
-  if [ -e "$file" ] || [ "$DRY_RUN" -eq 1 ]; then
+  # A link counts as existing, also when it leads nowhere: writing would follow it.
+  if [ -e "$file" ] || [ -L "$file" ] || [ "$DRY_RUN" -eq 1 ]; then
     cat > /dev/null
-    if [ ! -e "$file" ]; then log "  would write   $file"; fi
+    if [ ! -e "$file" ] && [ ! -L "$file" ]; then log "  would write   $file"; fi
     return 0
   fi
   cat > "$file"
@@ -489,6 +580,57 @@ write_run_log() { # write_run_log <kind> ; extra lines on stdin
 }
 
 # ---------------------------------------------------------------------------
+# One writer at a time
+# ---------------------------------------------------------------------------
+LOCK=""
+
+on_exit() {
+  close_bar
+  import_cleanup
+  if [ -n "$LOCK" ]; then rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null || true; fi
+}
+
+lock_owner() { # prints the process in the lock if it is still a running BDOS
+  local pid
+  pid="$(cat "$1/pid" 2>/dev/null || true)"
+  case "$pid" in ""|*[!0-9]*) return 0 ;; esac
+  case "$(ps -p "$pid" -o command= 2>/dev/null || true)" in *bdos*|*"$SCRIPT_NAME"*) printf '%s' "$pid" ;; esac
+}
+
+take_lock() {
+  local dir="$TARGET/.bdos-lock" owner stale tries=0 waited=0
+  if [ ! -d "$TARGET" ] || [ "$DRY_RUN" -eq 1 ]; then return 0; fi
+  while [ "$tries" -lt 5 ]; do
+    if mkdir "$dir" 2>/dev/null; then
+      echo "$$" > "$dir/pid"
+      LOCK="$dir"
+      trap on_exit EXIT
+      return 0
+    fi
+    if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then break; fi
+    if [ ! -e "$dir" ]; then tries=$((tries + 1)); continue; fi # just released, or not writable
+    if [ ! -s "$dir/pid" ]; then sleep 1; fi # its owner may be writing it now
+    owner="$(lock_owner "$dir")"
+    if [ -n "$owner" ]; then
+      # Most commands take a moment; an import can take hours.
+      if [ "$waited" -lt 5 ]; then waited=$((waited + 1)); sleep 1; continue; fi
+      warn "ERROR: another BDOS command (process $owner) is working on '$TARGET'. Wait until it is done."
+      exit 1
+    fi
+    # Left behind by a command that was killed. Moving it is atomic, so only
+    # one of two waiting commands gets it.
+    tries=$((tries + 1))
+    stale="$TARGET/.bdos-lock.old.$$"
+    if mv "$dir" "$stale" 2>/dev/null; then
+      if [ -n "$(lock_owner "$stale")" ]; then mv "$stale" "$dir" 2>/dev/null || true; continue; fi
+      rm -f "$stale/pid"; rmdir "$stale" 2>/dev/null || true
+    fi
+  done
+  warn "ERROR: could not lock '$TARGET'. Is the drive writable?"
+  exit 1
+}
+
+# ---------------------------------------------------------------------------
 # Projects
 # ---------------------------------------------------------------------------
 normalise_project_name() {
@@ -505,6 +647,20 @@ is_valid_project_id() { # 2NN_UPPER_SNAKE
     *) return 1 ;;
   esac
   [ "${1%%_*}" -ge "$PROJECT_MIN" ]
+}
+
+# The list next to this script is private and not in Git, so switching branches
+# or a fresh download can leave it out. The tree keeps a copy.
+LIST_COPY="$TARGET/000_SYSTEM/BDOS_PROJECTS.txt"
+if [ "$PROJECTS_FILE_EXPLICIT" -eq 0 ] && [ ! -e "$PROJECTS_FILE" ] && [ -f "$LIST_COPY" ]; then
+  PROJECTS_FILE="$LIST_COPY"
+fi
+
+keep_list_copy() {
+  if [ "$PROJECTS_FILE_EXPLICIT" -eq 1 ] || [ "$WITH_PROJECTS" -ne 1 ] || [ "$DRY_RUN" -eq 1 ]; then return 0; fi
+  if [ ! -f "$PROJECTS_FILE" ] || [ "$PROJECTS_FILE" = "$LIST_COPY" ] || [ ! -d "$TARGET/000_SYSTEM" ]; then return 0; fi
+  if [ -L "$LIST_COPY" ] || cmp -s "$PROJECTS_FILE" "$LIST_COPY"; then return 0; fi
+  if cat "$PROJECTS_FILE" > "$LIST_COPY.$$" 2>/dev/null; then mv -f "$LIST_COPY.$$" "$LIST_COPY"; fi
 }
 
 registry_entries() { # the project list without comments and blank lines
@@ -1257,7 +1413,7 @@ run_save_projects() {
 # upgrade (v1 -> v2)
 # ---------------------------------------------------------------------------
 say() { # print, and record in the upgrade log when applying
-  printf '%s\n' "$1"
+  log "$1"
   if [ -n "$UPGRADE_LOG" ]; then printf '%s\n' "$1" >> "$UPGRADE_LOG"; fi
 }
 
@@ -1452,11 +1608,22 @@ run_upgrade() {
 IMPORT_REVIEW="800_INBOX/IMPORT_REVIEW"
 TAB="$(printf '\t')"
 IMPORT_TMP=""
+IMPORT_STAGE=""
+IMPORT_JOURNAL=""
+IMPORT_LAST_DIR=""
+IMPORT_TICK=0
+CAN_LINK=0
+N_COPIED=0
+N_SAME=0
+N_REVIEW=0
+N_FAILED=0
+N_MISMATCH=0
 
 import_cleanup() {
   case "$IMPORT_TMP" in
     */bdos_import.*) rm -rf "$IMPORT_TMP" ;;
   esac
+  if [ -n "$IMPORT_STAGE" ]; then import_remove_staging "$IMPORT_STAGE"; fi
 }
 
 # List one kind of entry below the source, without macOS housekeeping and
@@ -1498,6 +1665,7 @@ import_build_map() {
     for doc in README.md AGENTS.md CLAUDE.md; do
       echo "$doc|900_ARCHIVE/000_SYSTEM/IMPORTED_DOCS/$doc"
     done
+    echo "000_SYSTEM/BDOS_PROJECTS.txt|900_ARCHIVE/000_SYSTEM/IMPORTED_DOCS/BDOS_PROJECTS.txt"
     while IFS= read -r src; do echo "$src|$src"; done <<< "$(zone_names)"
     # 201_Finlyflow on the drive is 201_FINLYFLOW here, if the names match.
     for entry in "$IMPORT_SOURCE/$PROJECTS_ZONE"/[0-9][0-9][0-9]_*; do
@@ -1545,21 +1713,50 @@ import_map_paths() {
 }
 
 # A Git repository is one unit: mixing two copies file by file would damage
-# it. If the destination already holds a different one, it is left alone.
+# it. If the destination already holds a different one, it is left alone. The
+# only exception is a copy that an earlier, interrupted import began.
 import_check_repos() {
-  local repo dst f clash
-  : > "$IMPORT_TMP/skip"
-  import_find -type d -name .git | sed -n -e 's|/\.git$||p' > "$IMPORT_TMP/repos"
+  local repo dst git f clash
+  : > "$IMPORT_TMP/skip"; : > "$IMPORT_TMP/worktrees"
+  import_find \( -type d -o -type f \) -name .git | sed -n -e 's|/\.git$||p' > "$IMPORT_TMP/repos"
   import_map_paths < "$IMPORT_TMP/repos" > "$IMPORT_TMP/repos.mapped"
   while IFS="$TAB" read -r repo dst _; do
-    if [ ! -e "$TARGET/$dst/.git" ]; then continue; fi
+    git="$IMPORT_SOURCE/$repo/.git"
+    # A worktree or submodule has a file that says where its repository is.
+    if [ -f "$git" ] && grep -q '^gitdir: /' "$git" 2>/dev/null; then printf '%s\n' "$repo" >> "$IMPORT_TMP/worktrees"; fi
+    if [ ! -e "$TARGET/$dst/.git" ] && [ ! -L "$TARGET/$dst/.git" ]; then continue; fi
     clash=0
-    while IFS= read -r f; do
-      case "$f" in ""|*.bdos-part) continue ;; esac
-      if ! cmp -s "$TARGET/$dst/.git/$f" "$IMPORT_SOURCE/$repo/.git/$f"; then clash=1; break; fi
-    done <<< "$(cd "$TARGET/$dst/.git" 2>/dev/null && find . -type f ! -name .DS_Store)"
+    if [ -L "$TARGET/$dst/.git" ]; then
+      clash=1
+    elif [ -f "$git" ] || [ -f "$TARGET/$dst/.git" ]; then
+      if ! cmp -s "$git" "$TARGET/$dst/.git"; then clash=1; fi
+    else
+      import_repo_files "$git" > "$IMPORT_TMP/git.src"
+      import_repo_files "$TARGET/$dst/.git" > "$IMPORT_TMP/git.dst"
+      if [ -n "$(comm -13 "$IMPORT_TMP/git.src" "$IMPORT_TMP/git.dst" | head -n 1)" ]; then
+        clash=1 # something only here
+      elif [ -n "$(comm -23 "$IMPORT_TMP/git.src" "$IMPORT_TMP/git.dst" | head -n 1)" ] && ! import_began "$dst/.git"; then
+        clash=1 # something only on the source, and not because we stopped halfway
+      else
+        while IFS= read -r f; do
+          if ! cmp -s "$TARGET/$dst/.git/$f" "$git/$f"; then clash=1; break; fi
+        done < "$IMPORT_TMP/git.dst"
+      fi
+    fi
     if [ "$clash" -eq 1 ]; then printf '%s\n' "$repo" >> "$IMPORT_TMP/skip"; fi
   done < "$IMPORT_TMP/repos.mapped"
+}
+
+import_repo_files() { # links and files, not sockets such as the fsmonitor one
+  (cd "$1" 2>/dev/null && find . \( -type f -o -type l \) ! -name .DS_Store) | sort
+}
+
+import_began() { # did an earlier import put files under this path?
+  local f
+  for f in "$TARGET/000_SYSTEM/030_CHANGELOG"/*_import_*; do
+    if [ -f "$f" ] && grep -qF -- "${TAB}$1/" "$f"; then return 0; fi
+  done
+  return 1
 }
 
 import_hashes() { # import_hashes <root> <list> : prints hash TAB path
@@ -1576,53 +1773,264 @@ import_hashes() { # import_hashes <root> <list> : prints hash TAB path
              print h "\t" substr(n, 3) }' || true
 }
 
-# Copy one file. Never overwrites; a half-written file never gets its real
-# name. Sets IMPORT_RESULT and IMPORT_DEST.
-import_copy_file() {
-  local from="$IMPORT_SOURCE/$1" to="$2" dir
-  IMPORT_DEST="$to"
-  if path_has_link "$to"; then IMPORT_RESULT="FAILED"; return 0; fi
-  if [ -e "$TARGET/$to" ]; then
-    if [ -f "$TARGET/$to" ] && cmp -s "$from" "$TARGET/$to"; then IMPORT_RESULT="identical"; return 0; fi
-    if [ "$to" = "$IMPORT_REVIEW/$1" ]; then IMPORT_RESULT="FAILED"; return 0; fi
-    import_copy_file "$1" "$IMPORT_REVIEW/$1"
-    if [ "$IMPORT_RESULT" != "FAILED" ]; then IMPORT_RESULT="review"; fi
-    return 0
-  fi
-  dir="$TARGET/${to%/*}"
-  if { [ -d "$dir" ] || mkdir -p "$dir" 2>/dev/null; } \
-     && rm -f "$TARGET/$to.bdos-part" 2>/dev/null \
-     && cp -p "$from" "$TARGET/$to.bdos-part" 2>/dev/null \
-     && mv "$TARGET/$to.bdos-part" "$TARGET/$to" 2>/dev/null; then
-    IMPORT_RESULT="copied"
-  else
-    rm -f "$TARGET/$to.bdos-part" 2>/dev/null || true
-    IMPORT_RESULT="FAILED"
-  fi
+# How much is copied and checked at a time.
+BATCH_FILES=200
+BATCH_BYTES=1000000000
+BIG_FILE=500000000
+
+import_begin_staging() {
+  local d
+  # Left over from an import that was killed. The lock guarantees that no other
+  # import is running; only folders this tool marked as its own are removed.
+  for d in "$TARGET"/.bdos-staging.*; do
+    if [ -d "$d" ] && [ ! -L "$d" ] && grep -q '^BDOS import staging' "$d/owner" 2>/dev/null; then
+      import_remove_staging "$d"
+    fi
+  done
+  IMPORT_STAGE="$(mktemp -d "$TARGET/.bdos-staging.XXXXXX")"
+  echo "BDOS import staging" > "$IMPORT_STAGE/owner"
+  mkdir "$IMPORT_STAGE/f"
+  # Hard links give a name to a file without ever replacing another one.
+  # Some drives (exFAT) have none; there, mv -n is the closest thing.
+  if link "$IMPORT_STAGE/owner" "$IMPORT_STAGE/linktest" 2>/dev/null; then CAN_LINK=1; else CAN_LINK=0; fi
 }
 
-import_copy_link() { # recreate a link as a link; what it points to is never read
-  local to="$2" points
-  points="$(readlink "$IMPORT_SOURCE/$1")"
-  IMPORT_DEST="$to"
-  if [ -L "$TARGET/$to" ] && [ "$(readlink "$TARGET/$to")" = "$points" ]; then
-    IMPORT_RESULT="identical"
-  elif [ -e "$TARGET/$to" ] || path_has_link "$to"; then
-    IMPORT_RESULT="FAILED"; return 0
-  elif mkdir -p "$(dirname "$TARGET/$to")" 2>/dev/null && ln -s "$points" "$TARGET/$to" 2>/dev/null; then
-    IMPORT_RESULT="link"
-  else
-    IMPORT_RESULT="FAILED"; return 0
-  fi
-  case "$points" in
-    /*) log "  link     $to points to $points: check it" ;;
-    *)  if [ ! -e "$TARGET/$to" ]; then log "  link     $to points to $points, which is not there: check it"; fi ;;
+import_remove_staging() {
+  case "$1" in
+    "$TARGET"/.bdos-staging.*)
+      if command -v chflags > /dev/null 2>&1; then chflags -R nouchg "$1" 2>/dev/null || true; fi
+      rm -rf "$1"
+      ;;
   esac
 }
 
+# Give a checked, staged file its real name. Fails if the name is taken.
+import_give_name() { # import_give_name <staged file> <full destination>
+  if [ -e "$2" ] || [ -L "$2" ]; then return 1; fi
+  if [ "$CAN_LINK" -eq 1 ]; then
+    if link "$1" "$2" 2>/dev/null; then return 0; fi
+    # A file locked in Finder cannot be linked: unlock, link, lock again. The
+    # staged name goes first, because it is the same file and would be stuck.
+    if command -v chflags > /dev/null 2>&1 && chflags nouchg "$1" 2>/dev/null && link "$1" "$2" 2>/dev/null; then
+      rm -f "$1"
+      chflags uchg "$2"
+      return 0
+    fi
+    return 1
+  fi
+  mv -n "$1" "$2" 2>/dev/null && [ ! -e "$1" ]
+}
+
+# Create the folders for a destination, noting the ones that are new.
+import_make_dir() {
+  local rest="$1" done_part=""
+  if [ "$1" = "$IMPORT_LAST_DIR" ]; then return 0; fi
+  if path_has_link "$1"; then return 1; fi
+  while [ -n "$rest" ]; do
+    done_part="${done_part:+$done_part/}${rest%%/*}"
+    if [ ! -d "$TARGET/$done_part" ]; then
+      mkdir "$TARGET/$done_part" 2>/dev/null || return 1
+      printf 'folder\t-\t-\t%s\n' "$done_part" >> "$IMPORT_JOURNAL"
+    fi
+    case "$rest" in */*) rest="${rest#*/}" ;; *) rest="" ;; esac
+  done
+  IMPORT_LAST_DIR="$1"
+}
+
+import_record() { # import_record <result> <hash> <source> <destination>
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$IMPORT_JOURNAL"
+  case "$1" in
+    copied)    N_COPIED=$((N_COPIED + 1)) ;;
+    identical) N_SAME=$((N_SAME + 1)) ;;
+    review)    N_REVIEW=$((N_REVIEW + 1)); log "  review   $3: another file has its name, kept as $4" ;;
+    MISMATCH)  N_MISMATCH=$((N_MISMATCH + 1)); warn "  MISMATCH $3: the copy differed from the original and was thrown away" ;;
+    FAILED)    N_FAILED=$((N_FAILED + 1)); warn "  FAILED   $3" ;;
+  esac
+}
+
+import_publish() { # import_publish <staged file> <hash> <source> <destination>
+  local result="copied" there
+  if [ "$4" = "$IMPORT_REVIEW/$3" ]; then result="review"; fi
+  if ! import_make_dir "${4%/*}"; then import_record FAILED - "$3" "$4"; return 0; fi
+  if import_give_name "$1" "$TARGET/$4"; then import_record "$result" "$2" "$3" "$4"; return 0; fi
+  if [ -f "$TARGET/$4" ] && [ ! -L "$TARGET/$4" ]; then
+    printf '%s\n' "$4" > "$IMPORT_TMP/one"
+    there="$(import_hashes "$TARGET" "$IMPORT_TMP/one" | cut -f 1)"
+    if [ "$there" = "$2" ]; then
+      if [ "$result" = "copied" ]; then result="identical"; fi
+      import_record "$result" "$2" "$3" "$4"
+      return 0
+    fi
+  fi
+  if [ "$result" = "copied" ] && { [ -e "$TARGET/$4" ] || [ -L "$TARGET/$4" ]; }; then
+    import_publish "$1" "$2" "$3" "$IMPORT_REVIEW/$3"
+  else
+    import_record FAILED - "$3" "$4"
+  fi
+}
+
+import_check_source() { # stop at once when the drive is gone
+  if [ -d "$IMPORT_SOURCE" ] && [ -n "$(ls -A "$IMPORT_SOURCE" 2>/dev/null)" ]; then return 0; fi
+  warn "STOPPED: the source is no longer there. Was the drive disconnected?"
+  warn "$N_COPIED file(s) were copied and checked, none are half-written. Reconnect it and run the same command again."
+  exit 6
+}
+
+import_progress() { # at most one line every five seconds
+  if [ "$PRETTY" -eq 1 ]; then progress_bar "$@"; return 0; fi
+  if [ $((SECONDS - IMPORT_TICK)) -lt 5 ]; then return 0; fi
+  IMPORT_TICK=$SECONDS
+  log "  ... $1 $2 of $3 files, $(($4 / 1000000)) of $(($5 / 1000000)) MB"
+}
+
+# Copy a batch into the staging folder, compare checksums, and only then give
+# the files their names. Batch lines: number TAB source TAB destination.
+import_copy_batch() {
+  local n from to hash_src hash_copy free
+  if [ ! -s "$IMPORT_TMP/batch" ]; then return 0; fi
+  : > "$IMPORT_TMP/staged"
+  while IFS="$TAB" read -r n from to; do
+    if cp -p "$IMPORT_SOURCE/$from" "$IMPORT_STAGE/f/$n" 2>/dev/null; then
+      printf '%s\t%s\t%s\n' "$n" "$from" "$to" >> "$IMPORT_TMP/staged"
+      continue
+    fi
+    import_check_source
+    import_record FAILED - "$from" "$to"
+    free="$(df -Pk "$TARGET" | awk 'NR == 2 { print $4 }')"
+    if [ "$free" -lt 10240 ]; then
+      warn "STOPPED: the disk is full. Free some space and run the same command again."
+      exit 6
+    fi
+  done < "$IMPORT_TMP/batch"
+  cut -f 2 "$IMPORT_TMP/staged" > "$IMPORT_TMP/h.src.list"
+  cut -f 1 "$IMPORT_TMP/staged" > "$IMPORT_TMP/h.copy.list"
+  import_hashes "$IMPORT_SOURCE" "$IMPORT_TMP/h.src.list" > "$IMPORT_TMP/h.src"
+  import_check_source
+  import_hashes "$IMPORT_STAGE/f" "$IMPORT_TMP/h.copy.list" > "$IMPORT_TMP/h.copy"
+  awk -F'\t' '
+    FILENAME == ARGV[1] { s[$2] = $1; next }
+    FILENAME == ARGV[2] { c[$2] = $1; next }
+    { print ($2 in s ? s[$2] : "-") "\t" ($1 in c ? c[$1] : "?") "\t" $0 }
+  ' "$IMPORT_TMP/h.src" "$IMPORT_TMP/h.copy" "$IMPORT_TMP/staged" > "$IMPORT_TMP/checked"
+  while IFS="$TAB" read -r hash_src hash_copy n from to; do
+    if [ "$hash_src" = "$hash_copy" ]; then
+      import_publish "$IMPORT_STAGE/f/$n" "$hash_src" "$from" "$to"
+    else
+      import_record MISMATCH - "$from" "$to"
+    fi
+  done < "$IMPORT_TMP/checked"
+  import_remove_staged
+  : > "$IMPORT_TMP/batch"
+}
+
+import_remove_staged() {
+  if command -v chflags > /dev/null 2>&1; then
+    chflags -R nouchg "$IMPORT_STAGE/f" 2>/dev/null || true
+  fi
+  rm -rf "$IMPORT_STAGE/f"
+  mkdir "$IMPORT_STAGE/f"
+}
+
+# Files whose name is already taken here: the same file, or a clash?
+import_compare_batch() {
+  local hash_src hash_here from to
+  if [ ! -s "$IMPORT_TMP/batch" ]; then return 0; fi
+  cut -f 2 "$IMPORT_TMP/batch" > "$IMPORT_TMP/h.src.list"
+  cut -f 3 "$IMPORT_TMP/batch" > "$IMPORT_TMP/h.copy.list"
+  import_hashes "$IMPORT_SOURCE" "$IMPORT_TMP/h.src.list" > "$IMPORT_TMP/h.src"
+  import_check_source
+  import_hashes "$TARGET" "$IMPORT_TMP/h.copy.list" > "$IMPORT_TMP/h.copy"
+  awk -F'\t' '
+    FILENAME == ARGV[1] { s[$2] = $1; next }
+    FILENAME == ARGV[2] { c[$2] = $1; next }
+    { print ($2 in s ? s[$2] : "-") "\t" ($3 in c ? c[$3] : "?") "\t" $2 "\t" $3 }
+  ' "$IMPORT_TMP/h.src" "$IMPORT_TMP/h.copy" "$IMPORT_TMP/batch" > "$IMPORT_TMP/checked"
+  while IFS="$TAB" read -r hash_src hash_here from to; do
+    if [ "$hash_src" = "$hash_here" ] && ! path_has_link "$to"; then
+      import_record identical "$hash_src" "$from" "$to"
+    else
+      printf '%s\t%s\n' "$from" "$IMPORT_REVIEW/$from" >> "$IMPORT_TMP/tocopy"
+    fi
+  done < "$IMPORT_TMP/checked"
+  : > "$IMPORT_TMP/batch"
+}
+
+# Feed a list (source TAB destination) in batches to one of the two above.
+import_in_batches() { # import_in_batches <list> <function> <word for progress>
+  local from to size n=0 bytes=0 done_files=0 done_bytes=0 all_files all_bytes
+  awk -F'\t' 'FILENAME == ARGV[1] { z[$2] = $1; next } { print ($1 in z ? z[$1] : 0) "\t" $1 "\t" $2 }' \
+    "$IMPORT_TMP/sizes" "$1" > "$IMPORT_TMP/sized"
+  all_files="$(count_lines < "$IMPORT_TMP/sized")"
+  all_bytes="$(awk -F'\t' '{ s += $1 } END { printf "%.0f", s }' "$IMPORT_TMP/sized")"
+  : > "$IMPORT_TMP/batch"
+  while IFS="$TAB" read -r size from to; do
+    if [ "$size" -ge "$BIG_FILE" ]; then log "  ... $3 a large file ($((size / 1000000)) MB): $from"; fi
+    n=$((n + 1)); bytes=$((bytes + size))
+    printf '%s\t%s\t%s\n' "$n" "$from" "$to" >> "$IMPORT_TMP/batch"
+    if [ "$n" -ge "$BATCH_FILES" ] || [ "$bytes" -ge "$BATCH_BYTES" ]; then
+      "$2"
+      done_files=$((done_files + n)); done_bytes=$((done_bytes + bytes)); n=0; bytes=0
+      import_progress "$3" "$done_files" "$all_files" "$done_bytes" "$all_bytes"
+    fi
+  done < "$IMPORT_TMP/sized"
+  "$2"
+}
+
+import_copy_link() { # recreate a link as a link; what it points to is never read
+  local points
+  points="$(readlink "$IMPORT_SOURCE/$1")"
+  if [ -L "$TARGET/$2" ] && [ "$(readlink "$TARGET/$2")" = "$points" ]; then
+    printf 'link\t-\t%s\t%s\n' "$1" "$2" >> "$IMPORT_JOURNAL"
+  elif [ ! -e "$TARGET/$2" ] && [ ! -L "$TARGET/$2" ] && import_make_dir "${2%/*}" && ln -s "$points" "$TARGET/$2" 2>/dev/null; then
+    printf 'link\t-\t%s\t%s\n' "$1" "$2" >> "$IMPORT_JOURNAL"
+  else
+    import_record FAILED - "$1" "$2"
+    return 0
+  fi
+  case "$points" in
+    /*) log "  link     $2 points to $points: check it" ;;
+    *)  if [ ! -e "$TARGET/$2" ]; then log "  link     $2 points to $points, which is not there: check it"; fi ;;
+  esac
+}
+
+# Dates, Finder tags and privacy of the folders this import created. Folders
+# that already existed keep their own.
+import_folder_details() {
+  local from to name value
+  import_find -type d | import_map_paths | cut -f 1,2 > "$IMPORT_TMP/alldirs"
+  cat "$TARGET/000_SYSTEM/030_CHANGELOG"/*_import_*.unfinished 2>/dev/null \
+    | awk -F'\t' -v OFS='\t' 'FILENAME == "-" { if ($1 == "folder") mine[$4] = 1; next } ($2 in mine) { print $1, $2 }' - "$IMPORT_TMP/alldirs" \
+    | sort -r > "$IMPORT_TMP/mydirs"
+  import_find -type d ! -perm -040 ! -perm -004 > "$IMPORT_TMP/privatedirs"
+  awk -F'\t' 'FILENAME == ARGV[1] { p[$0] = 1; next } ($1 in p) { print $2 }' "$IMPORT_TMP/privatedirs" "$IMPORT_TMP/mydirs" \
+    | while IFS= read -r to; do chmod go-rwx "$TARGET/$to" 2>/dev/null || true; done
+  if command -v xattr > /dev/null 2>&1 && [ "$(uname)" = "Darwin" ]; then
+    import_find -type d \( -xattrname com.apple.metadata:_kMDItemUserTags -o -xattrname com.apple.FinderInfo \
+      -o -xattrname com.apple.metadata:kMDItemFinderComment \) > "$IMPORT_TMP/taggeddirs"
+    awk -F'\t' 'FILENAME == ARGV[1] { p[$0] = 1; next } ($1 in p)' "$IMPORT_TMP/taggeddirs" "$IMPORT_TMP/mydirs" > "$IMPORT_TMP/tagdirs"
+    while IFS="$TAB" read -r from to; do
+      for name in com.apple.metadata:_kMDItemUserTags com.apple.FinderInfo com.apple.metadata:kMDItemFinderComment; do
+        value="$(xattr -px "$name" "$IMPORT_SOURCE/$from" 2>/dev/null | tr -d ' \n' || true)"
+        if [ -n "$value" ]; then xattr -wx "$name" "$value" "$TARGET/$to" 2>/dev/null || true; fi
+      done
+    done < "$IMPORT_TMP/tagdirs"
+  fi
+  # Deepest first, and last of all: anything written later changes the date.
+  while IFS="$TAB" read -r from to; do
+    touch -r "$IMPORT_SOURCE/$from" "$TARGET/$to" 2>/dev/null || true
+  done < "$IMPORT_TMP/mydirs"
+}
+
+import_sizes() { # import_sizes <root> <list> : prints bytes TAB path
+  local -a tool
+  if [ ! -s "$2" ]; then return 0; fi
+  if stat --version > /dev/null 2>&1; then tool=(stat --printf '%s\t%n\n'); else tool=(stat -f "%z${TAB}%N"); fi
+  (cd "$1" && sed -e 's|^|./|' "$2" | tr '\n' '\0' | xargs -0 "${tool[@]}" 2>/dev/null || true) | sed -e "s|${TAB}\./|${TAB}|"
+}
+
 run_import() {
-  local src_real target_real need free total=0 present=0 differ=0 links bad_names unreadable
-  local from to journal manifest done_count=0 failed=0 review=0 copied=0 same=0 skipped mismatched
+  local src_real target_real need free total taken links skipped bad_names unreadable special
+  local from to manifest old final_bad clashes
 
   # shellcheck disable=SC2088
   case "$IMPORT_SOURCE" in "~/"*) IMPORT_SOURCE="$HOME/${IMPORT_SOURCE:2}" ;; esac
@@ -1646,7 +2054,7 @@ run_import() {
   IMPORT_OTHER="$(normalise_project_name "${src_real##*/}")"
   IMPORT_OTHER="800_INBOX/FROM_${IMPORT_OTHER:-DRIVE}"
   IMPORT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/bdos_import.XXXXXX")"
-  trap import_cleanup EXIT
+  trap on_exit EXIT
   : > "$IMPORT_TMP/unreadable"
 
   if [ "$APPLY" -eq 1 ]; then
@@ -1663,36 +2071,51 @@ run_import() {
   # ._name files only carry macOS metadata of "name"; cp takes that along.
   import_find -type f | import_drop_sidecars | import_map_paths > "$IMPORT_TMP/files"
   import_find -type l | import_map_paths > "$IMPORT_TMP/links"
+  import_find ! -type f ! -type d ! -type l | import_map_paths | cut -f 1 > "$IMPORT_TMP/special"
   # Empty folders matter inside projects (Git needs them), not as v1 scaffolding.
   import_find -type d -empty | awk -F/ '($1 == "200_PROJECTS" && NF > 1) || NF > 2' | import_map_paths > "$IMPORT_TMP/dirs"
   (cd "$IMPORT_SOURCE" && find . -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" -print 2>/dev/null) \
     | tr '\r\t' '??' > "$IMPORT_TMP/names" || true
 
-  : > "$IMPORT_TMP/new"
+  : > "$IMPORT_TMP/new"; : > "$IMPORT_TMP/taken"
   while IFS="$TAB" read -r from to _; do
-    total=$((total + 1))
-    if [ ! -e "$TARGET/$to" ]; then printf '%s\n' "$from" >> "$IMPORT_TMP/new"
-    elif cmp -s "$IMPORT_SOURCE/$from" "$TARGET/$to"; then present=$((present + 1))
-    else differ=$((differ + 1)); fi
+    if [ -e "$TARGET/$to" ] || [ -L "$TARGET/$to" ]; then
+      printf '%s\t%s\n' "$from" "$to" >> "$IMPORT_TMP/taken"
+    else
+      printf '%s\t%s\n' "$from" "$to" >> "$IMPORT_TMP/new"
+    fi
   done < "$IMPORT_TMP/files"
+  total="$(count_lines < "$IMPORT_TMP/files")"
+  taken="$(count_lines < "$IMPORT_TMP/taken")"
   # Two source files that end up under the same name (macOS ignores case).
-  differ=$((differ + $(cut -f 2 "$IMPORT_TMP/files" | tr '[:upper:]' '[:lower:]' | sort | uniq -d | count_lines)))
+  clashes="$(cut -f 2 "$IMPORT_TMP/files" | tr '[:upper:]' '[:lower:]' | sort | uniq -d | count_lines)"
   links="$(count_lines < "$IMPORT_TMP/links")"
   skipped="$(count_lines < "$IMPORT_TMP/skip")"
+  special="$(count_lines < "$IMPORT_TMP/special")"
   bad_names="$(grep -c '^\./' "$IMPORT_TMP/names" || true)"
   unreadable="$(count_lines < "$IMPORT_TMP/unreadable")"
 
   if [ "$LIST_FILES" -eq 1 ]; then
-    awk -F'\t' '{ print "  " $1 "  ->  " $2 }' "$IMPORT_TMP/files" "$IMPORT_TMP/links"
+    awk -F'\t' '{ print "  " $1 "  ->  " $2 }' "$IMPORT_TMP/files" "$IMPORT_TMP/links" | log_lines
   else
-    cut -f 3 "$IMPORT_TMP/files" | sort | uniq -c | awk '{ c = $1; sub(/^ *[0-9]+ /, ""); printf "  %7d  %s\n", c, $0 }'
+    cut -f 3 "$IMPORT_TMP/files" | sort | uniq -c | awk '{ c = $1; sub(/^ *[0-9]+ /, ""); printf "  %7d  %s\n", c, $0 }' | log_lines
   fi
   log ""
-  log "$total file(s) and $links link(s): $present already here, up to $differ name clash(es)."
-  if [ "$differ" -gt 0 ]; then log "Clashing files are kept separately in $IMPORT_REVIEW."; fi
+  log "$total file(s) and $links link(s). $taken name(s) already exist here, $clashes name(s) occur twice in the source."
+  if [ $((taken + clashes)) -gt 0 ]; then
+    log "Same name and same content is skipped; a different file is kept separately in $IMPORT_REVIEW."
+  fi
   if [ "$skipped" -gt 0 ]; then
     log "Left on the source, because a different version of this Git repository is already here:"
     sed -e 's/^/  /' "$IMPORT_TMP/skip"
+  fi
+  if [ -s "$IMPORT_TMP/worktrees" ]; then
+    log "Linked Git worktrees: they point to a repository elsewhere, run 'git worktree repair' there afterwards:"
+    sed -e 's/^/  /' "$IMPORT_TMP/worktrees"
+  fi
+  if [ "$special" -gt 0 ]; then
+    log "Left out, not files but sockets, pipes or devices ($special):"
+    sed -e 's/^/  /' "$IMPORT_TMP/special"
   fi
   if [ "$bad_names" -gt 0 ]; then
     warn "NOT imported, the name contains a line break or tab (rename it first):"
@@ -1703,10 +2126,9 @@ run_import() {
     sed -e 's/^/  /' "$IMPORT_TMP/unreadable" >&2
   fi
 
-  need=0
-  if [ -s "$IMPORT_TMP/new" ]; then
-    need="$( (cd "$IMPORT_SOURCE" && sed -e 's|^|./|' "$IMPORT_TMP/new" | tr '\n' '\0' | xargs -0 du -k 2>/dev/null || true) | awk '{ s += $1 } END { printf "%.0f", s }')"
-  fi
+  cut -f 1 "$IMPORT_TMP/files" > "$IMPORT_TMP/names.all"
+  import_sizes "$IMPORT_SOURCE" "$IMPORT_TMP/names.all" > "$IMPORT_TMP/sizes"
+  need="$(awk -F'\t' 'FILENAME == ARGV[1] { z[$2] = $1; next } { s += z[$1] } END { printf "%.0f", s / 1024 }' "$IMPORT_TMP/sizes" "$IMPORT_TMP/new")"
   free="$(df -Pk "$TARGET" | awk 'NR == 2 { print $4 }')"
   log "Space needed: $((need / 1024)) MB. Free: $((free / 1024)) MB."
   if [ "$need" -ge "$free" ]; then
@@ -1722,72 +2144,60 @@ run_import() {
 
   mkdir -p "$TARGET/000_SYSTEM/030_CHANGELOG"
   manifest="$TARGET/000_SYSTEM/030_CHANGELOG/$(date +%Y-%m-%d_%H%M%S)_import_$$.tsv"
-  journal="$manifest.unfinished"
-  : > "$journal"
+  IMPORT_JOURNAL="$manifest.unfinished"
+  : > "$IMPORT_JOURNAL"
+  IMPORT_TICK=$SECONDS
+  import_begin_staging
   log ""
   while IFS="$TAB" read -r from to _; do
-    if [ -z "$from" ]; then continue; fi
-    if path_has_link "$to" || ! mkdir -p "$TARGET/$to" 2>/dev/null; then
-      failed=$((failed + 1)); warn "  FAILED   $to (folder)"
-      printf 'FAILED\t%s\t%s\n' "$from" "$to" >> "$IMPORT_TMP/linkjournal"
-    fi
+    if ! import_make_dir "$to"; then import_record FAILED - "$from" "$to"; fi
   done < "$IMPORT_TMP/dirs"
-  while IFS="$TAB" read -r from to _; do
-    import_copy_file "$from" "$to"
-    printf '%s\t%s\t%s\n' "$IMPORT_RESULT" "$from" "$IMPORT_DEST" >> "$journal"
-    case "$IMPORT_RESULT" in
-      copied)    copied=$((copied + 1)) ;;
-      identical) same=$((same + 1)) ;;
-      review)    review=$((review + 1)); log "  review   $from: another file has its name, kept as $IMPORT_DEST" ;;
-      FAILED)
-        failed=$((failed + 1)); warn "  FAILED   $from"
-        if [ ! -e "$IMPORT_SOURCE/$from" ]; then
-          warn "STOPPED: the source is no longer there. Was the drive disconnected?"
-          warn "$copied file(s) were copied, none are half-written. Reconnect it and run the same command again."
-          exit 6
-        fi
-        ;;
-    esac
-    done_count=$((done_count + 1))
-    if [ $((done_count % 1000)) -eq 0 ]; then log "  ... $done_count of $total"; fi
-  done < "$IMPORT_TMP/files"
+  cat "$IMPORT_TMP/new" > "$IMPORT_TMP/tocopy"
+  import_in_batches "$IMPORT_TMP/taken" import_compare_batch "compared"
+  import_in_batches "$IMPORT_TMP/tocopy" import_copy_batch "copied"
   while IFS="$TAB" read -r from to _; do
     import_copy_link "$from" "$to"
-    printf '%s\t%s\t%s\n' "$IMPORT_RESULT" "$from" "$IMPORT_DEST" >> "$IMPORT_TMP/linkjournal"
-    if [ "$IMPORT_RESULT" = "FAILED" ]; then failed=$((failed + 1)); warn "  FAILED   $from (link)"; fi
   done < "$IMPORT_TMP/links"
+  import_check_source
 
-  log "Comparing checksums of source and copy ..."
-  awk -F'\t' '$1 != "FAILED" { print $2 }' "$journal" > "$IMPORT_TMP/check.src"
-  awk -F'\t' '$1 != "FAILED" { print $3 }' "$journal" > "$IMPORT_TMP/check.dst"
-  import_hashes "$IMPORT_SOURCE" "$IMPORT_TMP/check.src" > "$IMPORT_TMP/hash.src"
-  import_hashes "$TARGET" "$IMPORT_TMP/check.dst" > "$IMPORT_TMP/hash.dst"
+  # Last look: is every file that was reported as done there, with its size?
+  awk -F'\t' '$1 == "copied" || $1 == "identical" || $1 == "review" { print $4 }' "$IMPORT_JOURNAL" > "$IMPORT_TMP/final"
+  import_sizes "$TARGET" "$IMPORT_TMP/final" > "$IMPORT_TMP/finalsizes"
+  awk -F'\t' -v OFS='\t' '
+    FILENAME == ARGV[1] { s[$2] = $1; next }
+    FILENAME == ARGV[2] { d[$2] = $1; next }
+    $1 == "copied" || $1 == "identical" || $1 == "review" { if (!($4 in d) || s[$3] != d[$4]) $1 = "MISSING" }
+    { print }' "$IMPORT_TMP/sizes" "$IMPORT_TMP/finalsizes" "$IMPORT_JOURNAL" > "$IMPORT_TMP/journal"
+  final_bad="$(grep -c "^MISSING$TAB" "$IMPORT_TMP/journal" || true)"
+  if [ "$final_bad" -gt 0 ]; then
+    warn "Changed or gone since it was copied:"
+    awk -F'\t' '$1 == "MISSING" { print "  " $4 }' "$IMPORT_TMP/journal" >&2
+  fi
+  import_folder_details
   {
     printf 'result\tsha256\tsource\tdestination\n'
-    awk -F'\t' -v OFS='\t' '
-      FILENAME == ARGV[1] { hs[$2] = $1; next }
-      FILENAME == ARGV[2] { hd[$2] = $1; next }
-      $1 == "FAILED" { print $1, "-", $2, $3; next }
-      { if (hs[$2] == "" || hs[$2] != hd[$3]) $1 = "MISMATCH"; print $1, (hs[$2] == "" ? "-" : hs[$2]), $2, $3 }
-    ' "$IMPORT_TMP/hash.src" "$IMPORT_TMP/hash.dst" "$journal"
-    if [ -f "$IMPORT_TMP/linkjournal" ]; then awk -F'\t' -v OFS='\t' '{ print $1, "-", $2, $3 }' "$IMPORT_TMP/linkjournal"; fi
+    cat "$IMPORT_TMP/journal"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (Git repository differs)${TAB}-${TAB}/" "$IMPORT_TMP/skip"
+    sed -e "s/\$/${TAB}-/" -e "s/^/not imported (socket, pipe or device)${TAB}-${TAB}/" "$IMPORT_TMP/special"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (name)${TAB}-${TAB}/" "$IMPORT_TMP/names"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (unreadable)${TAB}-${TAB}/" "$IMPORT_TMP/unreadable"
   } > "$IMPORT_TMP/manifest"
-  mismatched="$(grep -c "^MISMATCH$TAB" "$IMPORT_TMP/manifest" || true)"
-  cat "$IMPORT_TMP/manifest" > "$journal"
-  mv "$journal" "$manifest"
+  cat "$IMPORT_TMP/manifest" > "$IMPORT_JOURNAL"
+  mv "$IMPORT_JOURNAL" "$manifest"
+  # Journals of earlier, interrupted runs have done their job.
+  for old in "$TARGET/000_SYSTEM/030_CHANGELOG"/*_import_*.tsv.unfinished; do
+    if [ -f "$old" ]; then mv -n "$old" "${old%.tsv.unfinished}_interrupted.tsv"; fi
+  done
 
   log ""
-  log "$copied copied, $same already here, $review to review, $failed failed, $mismatched checksum mismatch(es)."
+  log "$N_COPIED copied, $N_SAME already here, $N_REVIEW to review, $N_FAILED failed, $N_MISMATCH checksum mismatch(es)."
   log "Manifest: $manifest"
-  if [ "$failed" -gt 0 ] || [ "$mismatched" -gt 0 ] || [ "$bad_names" -gt 0 ] || [ "$unreadable" -gt 0 ]; then
+  if [ $((N_FAILED + N_MISMATCH + final_bad + bad_names + unreadable)) -gt 0 ]; then
     warn "NOT COMPLETE. Keep the source; fix what is listed above and run the same command again."
     exit 6
   fi
-  if [ "$review" -gt 0 ] || [ "$skipped" -gt 0 ]; then
-    log "Every checked copy matches. Look at the items to review before you retire the source."
+  if [ "$N_REVIEW" -gt 0 ] || [ "$skipped" -gt 0 ]; then
+    log "Every copy matches its original. Look at the items to review before you retire the source."
     exit 5
   fi
   log "Every copy matches its original. The source was not changed."
@@ -1808,12 +2218,16 @@ import_drop_sidecars() { # leave out ._name where name itself exists
 }
 
 case "$COMMAND" in
-  install)       run_install ;;
+  install|new-project|archive|save-projects|update-docs) take_lock ;;
+  import|upgrade) if [ "$APPLY" -eq 1 ]; then take_lock; fi ;;
+esac
+case "$COMMAND" in
+  install)       run_install; keep_list_copy ;;
   verify)        run_verify ;;
   status)        run_status ;;
   archive)       run_archive ;;
-  new-project)   run_new_project ;;
-  save-projects) run_save_projects ;;
+  new-project)   run_new_project; keep_list_copy ;;
+  save-projects) run_save_projects; keep_list_copy ;;
   update-docs)   run_update_docs ;;
   import)        run_import ;;
   upgrade)       run_upgrade ;;

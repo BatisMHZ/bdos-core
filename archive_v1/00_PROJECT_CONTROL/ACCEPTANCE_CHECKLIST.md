@@ -43,8 +43,8 @@ Defines exactly what "v1.5.1 documentation complete" means. All boxes must be ch
 - [x] Install-log filenames never collide, including two runs in the same wall-clock second (fixed 2026-10-01 with a PID suffix, after external review found same-second collisions)
 - [x] `MIGRATION_SAFETY_POLICY.md`'s installer description matches actual behaviour (gap-filling re-runs, `--force`), not just "creates a new, empty root"
 - [x] User reviewed the actual rendered output tree (real installer output, not a mockup) before approving
-- [x] Run for real — 2026-10-01, against `/Volumes/FSM-BDOS` (external drive, APFS/GUID) rather than `/Users/batismhz/BDOS`: `--force` needed (macOS's own `.Spotlight-V100`/`.fseventsd` tripped the non-empty guard, as expected on any freshly formatted volume), then `--verify` confirmed 90/90 folders present
-- [ ] Run for real against `/Users/batismhz/BDOS` on the internal drive after a fresh macOS install (original milestone-4 plan — still open, separate from the external-drive install above)
+- [x] Run for real — 2026-10-01, against `/Volumes/FSM-BDOS` (external drive, APFS/GUID) rather than `/Users/example/BDOS`: `--force` needed (macOS's own `.Spotlight-V100`/`.fseventsd` tripped the non-empty guard, as expected on any freshly formatted volume), then `--verify` confirmed 90/90 folders present
+- [ ] Run for real against `/Users/example/BDOS` on the internal drive after a fresh macOS install (original milestone-4 plan — still open, separate from the external-drive install above)
 
 ## v1.6.0 installer (2026-11-15)
 

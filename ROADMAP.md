@@ -17,7 +17,7 @@ Implemented: `import`, protection against links that lead outside the tree, agen
 
 Accepted when:
 
-- [ ] all tests pass on macOS with its own Bash 3.2, and on Linux
+- [ ] all tests, and the large import, pass on macOS with its own Bash 3.2, and on Linux
 - [ ] a plan of the real drive (`import /Volumes/FSM-BDOS`, without `--apply`) has been read and makes sense
 - [ ] the pull request is reviewed
 

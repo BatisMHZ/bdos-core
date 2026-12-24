@@ -1,1 +1,6 @@
 .DS_Store
+
+# Private: the real project list and app list
+/BDOS_PROJECTS*.txt
+!/BDOS_PROJECTS.example.txt
+Brewfile

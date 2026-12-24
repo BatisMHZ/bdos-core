@@ -3,6 +3,13 @@
 ## 2.1.0 - 2026-12-24
 
 - New command `import`: copies a drive or an older BDOS (v1 or v2) into this tree. Plan by default, source only read, nothing overwritten, every copy checked by SHA-256, safe to repeat after an interruption.
+- New look: colour, symbols and a progress bar in the terminal, plain text everywhere else (`--plain`, `NO_COLOR`). Clearer `--help`, redesigned README.
+- Only one command at a time can change a tree. A lock left by a killed command is cleared by itself.
+- The tree keeps a copy of the private project list and uses it when the list next to the script is missing.
+- Import checks each copy in a staging folder before giving it its real name, never replaces a file that appears at the last moment, keeps folder dates and tags, shows progress, and reads files that are already here only once.
+- Fixed: folders BDOS itself writes to (such as `000_SYSTEM/030_CHANGELOG`) may not be links, and a `README.md` link that leads nowhere is not followed.
+- `BDOS_PROJECTS.txt` is now private and ignored by Git; `BDOS_PROJECTS.example.txt` is the public example.
+- Personal paths removed from `archive_v1`.
 - Fixed: `upgrade` could move files out of a folder outside BDOS when a v1 folder was a link to it. `archive`, `install` and the other commands that write now refuse zones and paths that lead through a link.
 - `upgrade` is now a legacy command; a new Mac uses `import`.
 - New Mac checklist in `README.md`; plan for 2.2 in `ROADMAP.md`.

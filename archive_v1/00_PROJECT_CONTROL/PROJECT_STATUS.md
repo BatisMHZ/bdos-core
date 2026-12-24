@@ -4,10 +4,10 @@
 |---|---|
 | Project | BDOS File Management System |
 | Version | v1.6.0 (one-command installer) |
-| Status | Live: BDOS is installed on the external drive and at `/Users/batismhz/BDOS`; v1.6.0 installer ready for the next fresh Mac |
-| Internal root | `/Users/batismhz/BDOS` (default target of the installer) |
+| Status | Live: BDOS is installed on the external drive and at `/Users/example/BDOS`; v1.6.0 installer ready for the next fresh Mac |
+| Internal root | `/Users/example/BDOS` (default target of the installer) |
 | External root | `/Volumes/FSM-BDOS` — Samsung PSSD T9, 2TB, APFS/GUID Partition Map, installed 2026-10-01 |
-| Legacy source | `/Users/batismhz/DDOS` |
+| Legacy source | `/Users/example/DDOS` |
 | Migration status | Not started; DDOS untouched; audit-only when authorised |
 
 ## Next milestones

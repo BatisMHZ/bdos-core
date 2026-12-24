@@ -1,0 +1,11 @@
+# BDOS project list - one project folder per line.
+# bdos.sh recreates these inside 200_PROJECTS on a new Mac.
+#
+# Your own list is BDOS_PROJECTS.txt, next to bdos.sh. It is private: Git
+# ignores it. new-project and save-projects write it for you, or copy this
+# file to that name and edit it.
+#
+# Format: number 201-299, underscore, UPPERCASE_NAME. Numbers are never reused.
+
+201_FIRST_PROJECT
+202_SECOND_PROJECT

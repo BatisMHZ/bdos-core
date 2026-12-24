@@ -26,7 +26,7 @@ Before wiping a Mac, run `--save-projects` so `BDOS_PROJECTS.txt` knows every pr
 
 If macOS says "permission denied", run `chmod +x install_BDOS_v1.6.0.sh` once, or start it with `bash install_BDOS_v1.6.0.sh`.
 
-The legacy `/Users/batismhz/DDOS` is never touched. The installer refuses any path containing DDOS.
+The legacy `/Users/example/DDOS` is never touched. The installer refuses any path containing DDOS.
 
 ## Project folders
 
