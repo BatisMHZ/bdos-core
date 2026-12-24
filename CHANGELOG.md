@@ -11,6 +11,7 @@
 - New command `search`: by name and by text, PDF and Word included.
 - New command `agents`: checks that Claude Code, Codex and Cursor get the rules, for the root and every project.
 - Installation package: `make_package.sh` builds a zip with checksums that installs without GitHub.
+- `START_HERE.md`: how to use BDOS, on one page.
 - Two guides: `docs/NEW_MAC.md` and `docs/DAILY_USE.md`.
 - `setup` never runs a Brewfile that contains more than plain entries, because Homebrew executes it as code, even to check it.
 - `search` says when Spotlight is off or has not read new documents yet, instead of claiming that nothing exists.

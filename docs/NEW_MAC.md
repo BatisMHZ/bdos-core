@@ -14,20 +14,14 @@
 ## On the new Mac
 
 1. Finish Apple's setup, install updates, turn on FileVault and Time Machine.
-2. Copy the BDOS package from the drive to the Mac and unzip it. In Terminal, go into the folder and check it: `shasum -a 256 -c SHA256SUMS`. Every line has to end in `OK`.
-3. Put your `BDOS_PROJECTS.txt` next to `bdos.sh`, then build the tree: `./bdos.sh`
+2. Copy the BDOS package from the drive to your home folder and unzip it. Put your `BDOS_PROJECTS.txt` in it, next to `bdos.sh`.
+3. Follow step 1 of `START_HERE.md`: check the package, build the tree, set up the short command `bdos`.
 4. See what would be copied: `./bdos.sh import /Volumes/FSM-BDOS`. Read it. Nothing is copied yet.
 5. Copy it: `./bdos.sh import /Volumes/FSM-BDOS --apply`
 6. Look through `800_INBOX/IMPORT_REVIEW`, then run `./bdos.sh verify`.
 7. Compare once more, contents included: `./bdos.sh drive --full`
 8. Install [Homebrew](https://brew.sh). Read your Brewfile, then: `./bdos.sh setup --brewfile /Volumes/FSM-BDOS/Brewfile --apply`
 9. See what is left to do: `./bdos.sh setup` and `./bdos.sh agents`
-
-To have the tool at hand, copy its folder into your BDOS project folder and add this line to `~/.zshrc`:
-
-```bash
-alias bdos="$HOME/BDOS/200_PROJECTS/205_BDOS_FMS/bdos.sh"
-```
 
 ## If something goes wrong
 

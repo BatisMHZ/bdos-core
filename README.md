@@ -8,7 +8,7 @@
 ![macOS](https://img.shields.io/badge/macOS-built--in_Bash_3.2-1a1b26)
 ![dependencies](https://img.shields.io/badge/dependencies-none-1a1b26)
 
-[New Mac](#new-mac) · [Structure](#structure) · [Commands](#commands) · [Import](#import) · [AI agents](#ai-agents) · [Roadmap](ROADMAP.md)
+[Start here](START_HERE.md) · [New Mac](#new-mac) · [Structure](#structure) · [Commands](#commands) · [Import](#import) · [AI agents](#ai-agents) · [Roadmap](ROADMAP.md)
 
 <img src="docs/terminal.svg" width="820" alt="BDOS in the Terminal: a new project, status and verify">
 

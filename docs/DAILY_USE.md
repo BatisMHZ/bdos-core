@@ -11,7 +11,7 @@
 | You look for something | `bdos search boiler invoice` |
 | Once a month | `bdos drive`, `bdos duplicates`, `bdos agents` |
 
-`bdos` here is the shortcut from [New Mac](NEW_MAC.md); without it, use `./bdos.sh`.
+`bdos` here is the shortcut from [Start here](../START_HERE.md); without it, use `./bdos.sh`.
 
 These commands only look and never change a file: `status`, `verify`, `search`, `drive`, `duplicates`, `agents`, and `inbox`, `import`, `setup` without `--apply`.
 

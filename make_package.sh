@@ -7,7 +7,7 @@ set -euo pipefail
 LC_ALL=C
 export LC_ALL
 cd "$(dirname "$0")"
-FILES="bdos.sh README.md CHANGELOG.md ROADMAP.md BDOS_PROJECTS.example.txt Brewfile.example
+FILES="START_HERE.md bdos.sh README.md CHANGELOG.md ROADMAP.md BDOS_PROJECTS.example.txt Brewfile.example
 test_bdos.sh test_large.sh docs/NEW_MAC.md docs/DAILY_USE.md docs/terminal.svg"
 VERSION="$(./bdos.sh --version)"
 NAME="BDOS_v$VERSION"
@@ -17,18 +17,11 @@ BOX="$(mktemp -d "${TMPDIR:-/tmp}/bdos_package.XXXXXX")"
 trap 'rm -rf "$BOX"' EXIT
 mkdir -p "$BOX/$NAME/docs" dist
 for f in $FILES; do cp "$f" "$BOX/$NAME/$f"; done
-cat > "$BOX/$NAME/START_HERE.md" <<TEXT
-# BDOS $VERSION
+cat >> "$BOX/$NAME/START_HERE.md" <<TEXT
 
-Built from commit $COMMIT.
+---
 
-1. Open Terminal and go into this folder: type \`cd \` and drag the folder into the window.
-2. Check that nothing is damaged: \`shasum -a 256 -c SHA256SUMS\`. Every line has to end in OK.
-3. Follow \`docs/NEW_MAC.md\`.
-
-If macOS says "permission denied": \`chmod +x bdos.sh\`. If it says the file is from the internet: \`xattr -d com.apple.quarantine bdos.sh\`, but only after step 2.
-
-The checksums show damage from copying. They do not prove who made the package; for that, compare with the release on https://github.com/BatisMHZ/bdos-core.
+BDOS $VERSION, built from commit $COMMIT. The checksums show damage from copying; they do not prove who made the package. For that, compare with the release on https://github.com/BatisMHZ/bdos-core.
 TEXT
 chmod 755 "$BOX/$NAME"/*.sh
 (
