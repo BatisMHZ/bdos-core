@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0 - in development
+
+- New command `setup`: checks encryption, backup, free space, Git, Homebrew, apps and agent rules, and says how to fix what is missing. `--apply` installs the apps in your Brewfile; it changes no settings.
+- Project templates `basic`, `software`, `content` and `business`, for new projects (`new-project --template`) and existing ones (`template`). Your own templates work too.
+- Handovers between AI tools: `HANDOVER.md`, `TASKS.md` and `DECISIONS.md`, with rules for agents to read and update them.
+
 ## 2.1.0 - 2026-12-24
 
 - New command `import`: copies a drive or an older BDOS (v1 or v2) into this tree. Plan by default, source only read, nothing overwritten, every copy checked by SHA-256, safe to repeat after an interruption.

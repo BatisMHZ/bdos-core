@@ -96,18 +96,23 @@ The same rules are written into `README.md` at the BDOS root on install, and the
 3. See what would be copied: `./bdos.sh import /Volumes/FSM-BDOS`
 4. Copy it: `./bdos.sh import /Volumes/FSM-BDOS --apply`
 5. Look through `800_INBOX/IMPORT_REVIEW`, then run `./bdos.sh verify`.
-6. Install [Homebrew](https://brew.sh), then your apps: `brew bundle --file=/Volumes/FSM-BDOS/Brewfile`
-7. Set up the agents, see [AI agents](#ai-agents).
+6. Install [Homebrew](https://brew.sh), read your Brewfile, then install the apps: `./bdos.sh setup --brewfile /Volumes/FSM-BDOS/Brewfile --apply`
+7. See what is left to do: `./bdos.sh setup`
+8. Set up the agents, see [AI agents](#ai-agents).
 
 ## Commands
 
 | | Command | What it does |
 |---|---|---|
-| **Start** | `./bdos.sh` | Build the tree, or repair it |
+| **Start** | `./bdos.sh setup` | Is this Mac ready? Checks encryption, backup, space, tools and apps |
+| | `./bdos.sh setup --apply` | Install the apps in your `Brewfile` |
+| | `./bdos.sh` | Build the tree, or repair it |
 | | `./bdos.sh import <folder>` | Show how a drive or old BDOS would be copied in (`--list` for every file) |
 | | `./bdos.sh import <folder> --apply` | Copy it and compare checksums |
 | **Every day** | `./bdos.sh status` | Inbox, projects and structure at a glance |
 | | `./bdos.sh new-project "Name"` | Add a project with the next free number |
+| | `./bdos.sh new-project "Name" --template software` | The same, with tasks, decisions and an AI handover |
+| | `./bdos.sh template 201_NAME software` | Add those files to a project you already have |
 | | `./bdos.sh archive 200_PROJECTS/203_NAME` | Archive a finished project, folder or file |
 | **Care** | `./bdos.sh verify` | Check nothing is missing or out of place |
 | | `./bdos.sh update-docs` | Refresh the rules in an existing tree |
@@ -137,6 +142,19 @@ Add `--target /Volumes/FSM-BDOS` to work on the external drive, and `--dry-run` 
 
 > [!TIP]
 > Tested on Linux with 10,000 files in 500 folders, 100 name clashes and one 5 GB file: 91 seconds after a forced stop, 51 seconds when repeated. A Mac with an external drive will differ. Try it yourself with `./test_large.sh`.
+
+## Project templates
+
+| Template | Adds |
+|---|---|
+| `basic` | `PROJECT.md` `TASKS.md` |
+| `software` | the same, plus `DECISIONS.md` `HANDOVER.md` `AGENTS.md` `CLAUDE.md` |
+| `content` | like software, plus `01_IDEAS` `02_SCRIPT` `03_PRODUCTION` `04_PUBLISHED` |
+| `business` | like software, plus `RESEARCH` `OFFERS` |
+
+`HANDOVER.md` is what lets one AI tool continue where another stopped: every agent reads it first and rewrites it at the end. Without `--template` a project stays an empty folder, and an existing file is never replaced.
+
+For a template of your own, make a folder `400_ASSETS/440_TEMPLATES/PROJECT_PODCAST` and use `--template podcast`. In `.md` and `.txt` files, `{{PROJECT}}` and `{{DATE}}` are filled in.
 
 ## AI agents
 

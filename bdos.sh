@@ -37,7 +37,7 @@ set -euo pipefail
 LC_ALL=C
 export LC_ALL
 
-BDOS_VERSION="2.1.0"
+BDOS_VERSION="2.2.0-dev"
 SCRIPT_NAME="$(basename "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -199,6 +199,8 @@ paint() { # sets PAINTED to the decorated form of one plain line
       word="${line#  }"; rest="${word#* }"; word="${word%% *}"; rest="${rest#"${rest%%[! ]*}"}"
       PAINTED="  ${GREEN}✓${RST} ${DIM}$(printf '%-8s' "$word")${RST}${rest//  ->  / ${DIM}→${RST} }" ;;
     "  would "*|"  move "*|"  remove empty "*) PAINTED="  ${BLUE}○${RST} ${line#  }"; PAINTED="${PAINTED//  ->  / ${DIM}→${RST} }" ;;
+    "  ok "*) rest="${line#  ok}"; PAINTED="  ${GREEN}✓${RST} ${rest#"${rest%%[! ]*}"}" ;;
+    "  todo "*) rest="${line#  todo}"; PAINTED="  ${YELLOW}!${RST} ${rest#"${rest%%[! ]*}"}" ;;
     "  note "*) rest="${line#  note}"; PAINTED="  ${BLUE}•${RST} ${rest#"${rest%%[! ]*}"}" ;;
     "  MISSING "*|"  FAILED "*|"  MISMATCH "*)
       word="${line#  }"; rest="${word#* }"; word="${word%% *}"
@@ -245,6 +247,9 @@ ARCHIVE_ITEM=""
 IMPORT_SOURCE=""
 IMPORT_OTHER=""
 LIST_FILES=0
+TEMPLATE=""
+TEMPLATE_PROJECT=""
+BREWFILE=""
 DRY_RUN=0
 APPLY=0
 WITH_DOCS=1
@@ -267,6 +272,8 @@ usage() {
 BDOS $BDOS_VERSION, Batis Digital Operating System
 
 Start
+  setup                   Is this Mac ready? Checks backup, encryption, space and tools.
+                          With --apply: install the apps in your Brewfile.
   install                 Build ~/BDOS, or repair it. Also what a plain ./$SCRIPT_NAME does.
   import <folder>         Show how a drive or an older BDOS (v1 or v2) would be copied in.
                           With --apply: copy it. The source is only read, and every
@@ -275,6 +282,10 @@ Start
 Every day
   status                  Inbox, projects and structure at a glance.
   new-project "Name"      Create the next numbered project folder.
+                          With --template basic, software, content or business: with
+                          tasks, decisions and a handover for the next AI tool.
+  template <project> <t>  Add a template to a project you already have. Existing
+                          files are never replaced.
   archive <folder>        Move a file or folder to 900_ARCHIVE, keeping its path.
 
 Care
@@ -287,7 +298,8 @@ Care
 
 Options
   --target <path>         BDOS root. Default: ~/BDOS. Drive: /Volumes/FSM-BDOS
-  --apply                 import, upgrade: actually do it.
+  --apply                 setup, import, upgrade: actually do it.
+  --brewfile <file>       setup: the list of apps. Default: Brewfile next to this script.
   --dry-run               install, new-project, archive, update-docs: only show.
   --list                  import: show every file instead of a summary.
   --strict                verify: exit 4 if anything is out of place.
@@ -315,18 +327,24 @@ while [ "$#" -gt 0 ]; do
     --apply)         APPLY=1; shift ;;
     --strict)        STRICT=1; shift ;;
     --list)          LIST_FILES=1; shift ;;
+    --template)      need_value "$@"; TEMPLATE="$2"; shift 2 ;;
+    --brewfile)      need_value "$@"; BREWFILE="$2"; shift 2 ;;
     --plain)         PRETTY=0; PRETTY_ERR=0; shift ;;
     --no-projects)   WITH_PROJECTS=0; shift ;;
     --no-docs)       WITH_DOCS=0; shift ;;
     --force)         FORCE=1; shift ;;
     --version)       echo "$BDOS_VERSION"; exit 0 ;;
     --help|-h|help)  usage; exit 0 ;;
-    install|verify|status|save-projects|update-docs|upgrade)
+    install|verify|status|save-projects|update-docs|upgrade|setup)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       COMMAND="$1"; shift ;;
     new-project)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       need_value "$@"; COMMAND="new-project"; NEW_PROJECT_NAME="$2"; shift 2 ;;
+    template)
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
+      if [ "$#" -lt 3 ]; then warn "ERROR: use it like: template 201_NAME software"; exit 2; fi
+      COMMAND="template"; TEMPLATE_PROJECT="$2"; TEMPLATE="$3"; shift 3 ;;
     archive)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       need_value "$@"; COMMAND="archive"; ARCHIVE_ITEM="$2"; shift 2 ;;
@@ -342,8 +360,8 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$COMMAND" ] || COMMAND="install"
 
-if [ "$APPLY" -eq 1 ] && [ "$COMMAND" != "upgrade" ] && [ "$COMMAND" != "import" ]; then
-  warn "ERROR: --apply only goes with import and upgrade."
+if [ "$APPLY" -eq 1 ] && [ "$COMMAND" != "upgrade" ] && [ "$COMMAND" != "import" ] && [ "$COMMAND" != "setup" ]; then
+  warn "ERROR: --apply only goes with setup, import and upgrade."
   exit 2
 fi
 if [ "$DRY_RUN" -eq 1 ] && [ "$APPLY" -eq 1 ]; then
@@ -433,7 +451,7 @@ if [ -e "$TARGET" ] && [ ! -d "$TARGET" ]; then
   warn "SAFETY ABORT: target '$TARGET' exists and is not a folder."
   exit 1
 fi
-if [ "$COMMAND" != "install" ] && [ ! -d "$TARGET" ]; then
+if [ "$COMMAND" != "install" ] && [ "$COMMAND" != "setup" ] && [ ! -d "$TARGET" ]; then
   warn "ERROR: '$TARGET' does not exist. Run ./$SCRIPT_NAME first to install BDOS."
   exit 1
 fi
@@ -444,7 +462,7 @@ fi
 
 # A zone that is a link would send changes to a place outside the tree.
 case "$COMMAND" in
-  verify|status) ;;
+  verify|status|setup) ;;
   *)
     for zone_path in "$TARGET"/[0-9][0-9][0-9]_*; do
       if [ -L "$zone_path" ]; then
@@ -882,7 +900,7 @@ Exception: a repeatable workflow, inside a project or `530_WORKFLOWS`, may numbe
 ./bdos.sh                      create whatever is missing
 ./bdos.sh status               inbox, projects and structure at a glance
 ./bdos.sh verify               report missing and out-of-place folders
-./bdos.sh new-project "Name"   add the next numbered project
+./bdos.sh new-project "Name"   add the next numbered project (--template software ...)
 ./bdos.sh archive <folder>     move something to 900_ARCHIVE
 ./bdos.sh update-docs          refresh this file and AGENTS.md
 ```
@@ -941,6 +959,7 @@ Read the project's own `AGENTS.md` or `README.md` first, if it has one. Folders 
 - Keep the original unless the user explicitly approved replacing it.
 - Treat personal, financial, legal and credential material as private. Never copy it outside this environment.
 - Follow `README.md` in this folder for the zone tests, naming and archive rules.
+- In a project with a `HANDOVER.md`: read it first, and bring it up to date before you stop.
 - When you finish, list what you created, changed or moved, and anything you left undone.
 EOF
 
@@ -1413,11 +1432,13 @@ run_new_project() {
     fi
   fi
 
+  if [ -n "$TEMPLATE" ]; then check_template; fi
   id="${number}_${name}"
   log "BDOS v$BDOS_VERSION - new project"
   log "Target: $TARGET"
   log ""
   ensure_dir "$TARGET/$PROJECTS_ZONE/$id"
+  if [ -n "$TEMPLATE" ]; then apply_template "$PROJECTS_ZONE/$id"; fi
   append_to_registry "$id"
   echo "New project: $id" | write_run_log "new-project"
   log ""
@@ -1643,6 +1664,269 @@ run_upgrade() {
   log "Items parked in 800_INBOX/FROM_V1_... need a home of your choosing."
   if [ "$CONFLICT_COUNT" -gt 0 ]; then exit 5; fi
   log "Check the result with: ./$SCRIPT_NAME verify --target \"$TARGET\""
+}
+
+# ---------------------------------------------------------------------------
+# setup
+# ---------------------------------------------------------------------------
+TODO_COUNT=0
+setup_ok()   { log "$(printf '  ok    %-14s %s' "$1" "$2")"; }
+setup_todo() { TODO_COUNT=$((TODO_COUNT + 1)); log "$(printf '  todo  %-14s %s' "$1" "$2")"; }
+
+run_setup() {
+  local place free answer
+
+  log "BDOS v$BDOS_VERSION - setup"
+  log "Target: $TARGET"
+  log ""
+  if [ "$(uname)" = "Darwin" ]; then
+    setup_ok "macOS" "$(sw_vers -productVersion 2>/dev/null || echo unknown)"
+  else
+    setup_todo "macOS" "this is $(uname); setup is made for a Mac"
+  fi
+  if command -v fdesetup > /dev/null 2>&1; then
+    case "$(fdesetup status 2>/dev/null || true)" in
+      *"FileVault is On"*) setup_ok "FileVault" "on" ;;
+      *) setup_todo "FileVault" "off. System Settings > Privacy & Security > FileVault" ;;
+    esac
+  fi
+  if command -v tmutil > /dev/null 2>&1; then
+    answer="$(tmutil destinationinfo 2>/dev/null || true)"
+    case "$answer" in
+      *"Name"*) setup_ok "Time Machine" "has a backup disk" ;;
+      *) setup_todo "Time Machine" "no backup disk. System Settings > General > Time Machine" ;;
+    esac
+  fi
+  place="$TARGET"
+  while [ ! -d "$place" ]; do place="$(dirname "$place")"; done
+  free="$(df -Pk "$place" | awk 'NR == 2 { print int($4 / 1048576) }')"
+  if [ "$free" -ge 20 ]; then setup_ok "Free space" "$free GB"; else setup_todo "Free space" "only $free GB left"; fi
+  # On a new Mac "git" exists but only opens an installer, so ask for the tools.
+  if command -v xcode-select > /dev/null 2>&1 && ! xcode-select -p > /dev/null 2>&1; then
+    setup_todo "Git" "missing. Run: xcode-select --install"
+  elif command -v git > /dev/null 2>&1; then
+    setup_ok "Git" "ready"
+  else
+    setup_todo "Git" "missing"
+  fi
+
+  if [ ! -d "$TARGET" ]; then
+    setup_todo "BDOS tree" "not there yet. Run: ./$SCRIPT_NAME"
+  elif has_v1_layout; then
+    setup_todo "BDOS tree" "has the old v1 layout"
+  elif ! looks_like_bdos_root; then
+    setup_todo "BDOS tree" "'$TARGET' is not a BDOS tree"
+  elif [ ! -f "$TARGET/AGENTS.md" ] || [ -n "$(outdated_docs)" ] || ! claude_md_ok; then
+    setup_ok "BDOS tree" "there"
+    setup_todo "Agent rules" "not up to date. Run: ./$SCRIPT_NAME update-docs"
+  else
+    setup_ok "BDOS tree" "there"
+    setup_ok "Agent rules" "up to date"
+  fi
+
+  setup_apps
+  log ""
+  if [ "$TODO_COUNT" -eq 0 ]; then log "Done. This Mac is ready."; else log "$TODO_COUNT thing(s) to do, see above. setup changes no settings itself."; fi
+}
+
+setup_apps() {
+  local brew="" b list
+  if [ -z "$BREWFILE" ]; then
+    for b in "$SCRIPT_DIR/Brewfile" "$TARGET/000_SYSTEM/Brewfile"; do
+      if [ -f "$b" ]; then BREWFILE="$b"; break; fi
+    done
+  elif [ ! -f "$BREWFILE" ]; then
+    warn "ERROR: '$BREWFILE' not found. Is the drive connected?"
+    exit 1
+  fi
+  # A fresh Homebrew is not in the PATH of every terminal yet.
+  for b in "$(command -v brew || true)" /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [ -n "$b" ] && [ -x "$b" ]; then brew="$b"; break; fi
+  done
+  if [ -n "$brew" ]; then setup_ok "Homebrew" "ready"; else setup_todo "Homebrew" "missing. Follow https://brew.sh, then run setup again"; fi
+  if [ -z "$BREWFILE" ]; then
+    setup_todo "Apps" "no Brewfile. On the old Mac: brew bundle dump --file=<drive>/Brewfile"
+    return 0
+  fi
+  list="$(grep -cE '^[[:space:]]*(brew|cask|mas|vscode|tap)[[:space:]]' "$BREWFILE" || true)"
+  if [ -z "$brew" ]; then setup_todo "Apps" "$list in $BREWFILE, waiting for Homebrew"; return 0; fi
+  if "$brew" bundle check --file="$BREWFILE" > /dev/null 2>&1; then
+    setup_ok "Apps" "all $list from $BREWFILE are installed"
+  elif [ "$APPLY" -ne 1 ]; then
+    setup_todo "Apps" "not all $list from $BREWFILE are installed. Read that file, then: ./$SCRIPT_NAME setup --apply"
+  else
+    log ""
+    log "Installing from $BREWFILE with Homebrew:"
+    if "$brew" bundle --file="$BREWFILE"; then
+      setup_ok "Apps" "installed"
+    else
+      setup_todo "Apps" "some did not install, see Homebrew's messages above; run it again to continue"
+    fi
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Project templates
+# ---------------------------------------------------------------------------
+BUILT_IN_TEMPLATES="basic software content business"
+
+# Your own templates are folders in 400_ASSETS/440_TEMPLATES named
+# PROJECT_<NAME>. One with a built-in name is used instead of the built-in.
+own_template() { printf '%s' "$TARGET/400_ASSETS/440_TEMPLATES/PROJECT_$(normalise_project_name "$1")"; }
+
+check_template() {
+  if in_csv "$TEMPLATE" "${BUILT_IN_TEMPLATES// /,}" || [ -d "$(own_template "$TEMPLATE")" ]; then return 0; fi
+  warn "ERROR: no template '$TEMPLATE'. There is: $BUILT_IN_TEMPLATES."
+  warn "Your own: a folder 400_ASSETS/440_TEMPLATES/PROJECT_<NAME>."
+  exit 2
+}
+
+fill_in() { # stdin with {{PROJECT}} and {{DATE}} replaced
+  sed -e "s/{{PROJECT}}/$1/g" -e "s/{{DATE}}/$(date +%Y-%m-%d)/g"
+}
+
+template_file() { # template_file <project folder> <name> ; content on stdin
+  if [ -e "$TARGET/$1/$2" ] || [ -L "$TARGET/$1/$2" ]; then
+    cat > /dev/null
+    log "  note     $1/$2 already exists, left as it is"
+    return 0
+  fi
+  fill_in "${1##*/}" | write_once "$TARGET/$1/$2"
+}
+
+apply_template() { # apply_template <project folder, relative>
+  local project="$1" own f d
+  own="$(own_template "$TEMPLATE")"
+  if [ -d "$own" ]; then
+    if [ -L "$own" ] || path_has_link "$(rel "$own")"; then warn "SAFETY ABORT: '$own' is a link."; exit 1; fi
+    while IFS= read -r d; do
+      if [ -n "$d" ]; then ensure_dir "$TARGET/$project/$d"; fi
+    done <<< "$(cd "$own" && find . -mindepth 1 -type d | sed 's|^\./||' | sort)"
+    while IFS= read -r f; do
+      if [ -z "$f" ]; then continue; fi
+      case "$f" in
+        *.md|*.txt) template_file "$project" "$f" < "$own/$f" ;;
+        *)
+          if [ -e "$TARGET/$project/$f" ] || [ -L "$TARGET/$project/$f" ]; then
+            log "  note     $project/$f already exists, left as it is"
+          elif [ "$DRY_RUN" -eq 1 ]; then log "  would write   $TARGET/$project/$f"
+          else cp -p "$own/$f" "$TARGET/$project/$f"; log "  wrote    $TARGET/$project/$f"; fi ;;
+      esac
+    done <<< "$(cd "$own" && find . -type f ! -name .DS_Store | sed 's|^\./||' | sort)"
+    return 0
+  fi
+
+  template_file "$project" PROJECT.md <<'EOF'
+# {{PROJECT}}
+
+Started {{DATE}}.
+
+**Goal:** what is true when this is finished?
+
+**For whom:**
+
+**Done when:**
+
+- [ ]
+
+**Where things are:** links, accounts by name (never passwords), related folders.
+EOF
+  template_file "$project" TASKS.md <<'EOF'
+# Tasks
+
+## Now
+
+- [ ] Fill in PROJECT.md
+
+## Next
+
+## Waiting
+
+## Done
+EOF
+  if [ "$TEMPLATE" = "basic" ]; then return 0; fi
+
+  template_file "$project" DECISIONS.md <<'EOF'
+# Decisions
+
+Newest first. Only what is decided; a changed decision gets a new entry.
+
+## {{DATE}}: title
+
+**Decided:**
+
+**Because:**
+
+**Not chosen:**
+EOF
+  template_file "$project" HANDOVER.md <<'EOF'
+# Handover
+
+The state of the project for whoever continues: you, or another AI tool. Replace it at the end of every session; the history is in Git or in DECISIONS.md.
+
+**Last updated:** {{DATE}}, by
+
+**Works now:**
+
+**In progress:** and exactly where it stopped
+
+**Next step:** one, concrete
+
+**Watch out for:**
+
+**How to check it:** the command or the place to look
+EOF
+  {
+    cat <<'EOF'
+# {{PROJECT}}: rules for AI agents
+
+The rules in `AGENTS.md` at the BDOS root come first. Read that file before this one. This file only adds to it.
+
+## At the start
+
+1. Read `HANDOVER.md`, then `TASKS.md`. Read `PROJECT.md` and `DECISIONS.md` when they matter for the task.
+2. Say in one or two sentences where the project stands and what you will do.
+3. If a file here contradicts the user, follow the user and correct the file.
+
+## While working
+
+- Do not undo an entry in `DECISIONS.md`. Propose a new decision and wait for approval.
+- Keep to the task. Put other ideas under "Next" in `TASKS.md`.
+
+## At the end
+
+1. Update `TASKS.md`.
+2. Replace `HANDOVER.md` with the state as it is now, including what does not work.
+3. Add to `DECISIONS.md` only what the user decided.
+EOF
+    case "$TEMPLATE" in
+      software) printf '\n## Software\n\n- Run the tests before you say that something works, and say which ones you ran.\n- No passwords, keys or real customer data in the code or in Git.\n- Setup, start and test commands:\n' ;;
+      content) printf '\n## Content\n\n- Work goes through the numbered folders in order: idea, script, production, published.\n- Publishing always needs approval.\n- Voice, audience and language:\n' ;;
+      business) printf '\n## Business\n\n- Money goes to `600_FINANCE`, signed contracts to `100_BUSINESS/130_CONTRACTS`; keep only drafts here.\n- Name the source and date of every number.\n- Sending anything to someone outside always needs approval.\n' ;;
+    esac
+  } | template_file "$project" AGENTS.md
+  # Claude Code reads the rules of the root through the CLAUDE.md there.
+  echo '@AGENTS.md' | template_file "$project" CLAUDE.md
+  case "$TEMPLATE" in
+    content)  for d in 01_IDEAS 02_SCRIPT 03_PRODUCTION 04_PUBLISHED; do ensure_dir "$TARGET/$project/$d"; done ;;
+    business) for d in RESEARCH OFFERS; do ensure_dir "$TARGET/$project/$d"; done ;;
+  esac
+}
+
+run_template() {
+  local project="${TEMPLATE_PROJECT%/}"
+  project="${project##*/}"
+  if [ -z "$project" ] || [ ! -d "$TARGET/$PROJECTS_ZONE/$project" ] || path_has_link "$PROJECTS_ZONE/$project"; then
+    warn "ERROR: no project folder '$project' in $PROJECTS_ZONE."
+    exit 1
+  fi
+  check_template
+  log "BDOS v$BDOS_VERSION - template $TEMPLATE"
+  log "Target: $TARGET"
+  log ""
+  apply_template "$PROJECTS_ZONE/$project"
+  log ""
+  log "Done. Existing files were not changed."
 }
 
 # ---------------------------------------------------------------------------
@@ -2282,10 +2566,12 @@ import_drop_sidecars() { # leave out ._name where name itself exists
 }
 
 case "$COMMAND" in
-  install|new-project|archive|save-projects|update-docs) take_lock ;;
+  install|new-project|template|archive|save-projects|update-docs) take_lock ;;
   import|upgrade) if [ "$APPLY" -eq 1 ]; then take_lock; fi ;;
 esac
 case "$COMMAND" in
+  setup)         run_setup ;;
+  template)      run_template ;;
   install)       run_install; keep_list_copy ;;
   verify)        run_verify ;;
   status)        run_status ;;

@@ -755,6 +755,57 @@ expect_exit 1 "target inside the source" "$RUN" import "$SANDBOX" --target "$N"
 expect_exit 1 "missing source" "$RUN" import "$SANDBOX/nope" --target "$N"
 expect_exit 2 "import without a source" "$RUN" import
 
+echo "Project templates"
+mkdir "$SANDBOX/ttool"; cp "$RUN" "$SANDBOX/ttool/"; TR="$SANDBOX/ttool/bdos.sh" # no project list, so numbers start at 201
+T="$SANDBOX/templates"; "$TR" --target "$T" --no-projects > /dev/null 2>&1; PZ="$T/200_PROJECTS"
+for k in basic software content business; do
+  expect_exit 0 "new project: $k" "$TR" new-project "T $k" --template "$k" --target "$T" --no-projects
+done
+check "basic is small" test "$(ls -A "$PZ/201_T_BASIC" | wc -l)" -eq 2
+for f in PROJECT.md TASKS.md DECISIONS.md HANDOVER.md AGENTS.md CLAUDE.md; do check "software has $f" test -s "$PZ/202_T_SOFTWARE/$f"; done
+check "name and date are filled in" test -z "$(grep -rl "{{" "$PZ")" -a -n "$(grep "202_T_SOFTWARE" "$PZ/202_T_SOFTWARE/PROJECT.md")"
+check "project rules point to the root rules" grep -q "BDOS root come first" "$PZ/202_T_SOFTWARE/AGENTS.md"
+check "CLAUDE.md loads them" grep -qx "@AGENTS.md" "$PZ/202_T_SOFTWARE/CLAUDE.md"
+check "content has its steps in order" test "$(find "$PZ/203_T_CONTENT" -mindepth 1 -type d | wc -l)" -eq 4
+"$TR" new-project Bare --target "$T" --no-projects > /dev/null 2>&1; check "without a template a project stays bare" test -z "$(ls -A "$PZ/205_BARE")"
+expect_exit 2 "an unknown template" "$TR" new-project Odd --template nope --target "$T" --no-projects
+check "creates nothing" test ! -e "$PZ/206_ODD"
+echo "my tasks" > "$PZ/205_BARE/TASKS.md"
+expect_exit 0 "add a template to an existing project" "$TR" template 205_BARE software --target "$T"
+check "your file is kept" test "$(cat "$PZ/205_BARE/TASKS.md")" = "my tasks"
+check "the rest is added" test -s "$PZ/205_BARE/HANDOVER.md"
+snapshot "$PZ" > "$SANDBOX/t1"; "$TR" new-project Dry --template software --dry-run --target "$T" --no-projects > /dev/null 2>&1; snapshot "$PZ" > "$SANDBOX/t2"
+check "dry run creates nothing" cmp -s "$SANDBOX/t1" "$SANDBOX/t2"
+own="$T/400_ASSETS/440_TEMPLATES/PROJECT_PODCAST"; mkdir -p "$own/Episodes"; echo "Show: {{PROJECT}}" > "$own/show.md"; printf 'x{{PROJECT}}' > "$own/logo.bin"
+expect_exit 0 "a template of your own" "$TR" new-project "Talk" --template podcast --target "$T" --no-projects
+check "is copied and filled in" test "$(cat "$PZ/206_TALK/show.md")" = "Show: 206_TALK" -a -d "$PZ/206_TALK/Episodes"
+check "other files are not altered" cmp -s "$own/logo.bin" "$PZ/206_TALK/logo.bin"
+ln -s "$OUTSIDE" "$PZ/207_LINK"; expect_exit 1 "a linked project is refused" "$TR" template 207_LINK software --target "$T"
+check "nothing arrived outside" test "$(ls "$OUTSIDE")" = "keep.md"
+expect_exit 2 "template without a name" "$TR" template 205_BARE
+
+echo "Setup"
+M="$SANDBOX/mac"; mkdir "$M"; E="$SANDBOX/setuptree"; "$RUN" --target "$E" > /dev/null 2>&1
+fake() { { echo '#!/bin/bash'; echo "$2"; } > "$M/$1"; chmod +x "$M/$1"; }
+fake uname 'echo Darwin'; fake sw_vers 'echo 26.2'; fake fdesetup 'echo "FileVault is On."'; fake tmutil 'echo "Name : Backup"'; fake xcode-select 'echo /tools'
+fake brew "echo \"\$*\" >> '$M/calls'; if [ \"\$2\" = check ]; then [ -f '$M/done' ]; exit; fi; touch '$M/done'"
+fake df 'echo x; echo "/dev/x 1 1 104857600 1% /"'
+printf 'cask "firefox"\nbrew "ripgrep"\n' > "$M/Brewfile"
+# shellcheck disable=SC2120
+mac() { PATH="$M:$PATH" "$RUN" setup --target "$E" --brewfile "$M/Brewfile" "$@"; }
+snapshot "$E" > "$SANDBOX/e1"; expect_exit 0 "check only" mac
+check "finds the apps to install" grep -q "todo  Apps .*not all 2" "$OUT"
+check "installs nothing without --apply" test ! -e "$M/done"
+snapshot "$E" > "$SANDBOX/e2"; check "and changes nothing" cmp -s "$SANDBOX/e1" "$SANDBOX/e2"
+expect_exit 0 "with --apply" mac --apply; check "installs from the Brewfile" test -e "$M/done"
+expect_exit 0 "a second time" mac --apply; check "finds nothing to do" grep -q "This Mac is ready" "$OUT"
+check "installed only once" test "$(grep -c "^bundle --file" "$M/calls")" -eq 1
+fake fdesetup 'echo "FileVault is Off."'; fake tmutil 'echo "tmutil: No destinations configured."'; fake xcode-select 'exit 2'
+mac > "$OUT" 2>&1; check "points out what is missing" test "$(grep -c "^  todo" "$OUT")" -eq 3
+expect_exit 1 "a Brewfile that is not there" "$RUN" setup --target "$E" --brewfile "$M/none"
+expect_exit 0 "before BDOS is installed" "$RUN" setup --target "$SANDBOX/notyet"
+check "creates nothing" test ! -e "$SANDBOX/notyet"
+
 echo ""
 echo "Passed: $PASS   Failed: $FAIL"
 if [ "$FAIL" -gt 0 ]; then exit 1; fi

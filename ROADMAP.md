@@ -15,11 +15,11 @@ Light to run, not limited in what it does. BDOS is one Bash script on ordinary f
 
 Implemented: `import`, protection against links that lead outside the tree, agent rules with a Claude Code adapter, `update-docs`, tests on Linux and macOS through GitHub.
 
-Accepted when:
+Released: merged on 2026-12-24 after an independent review (qualified commit `7ceb431`).
 
-- [ ] all tests, and the large import, pass on macOS with its own Bash 3.2, and on Linux
-- [ ] a plan of the real drive (`import /Volumes/FSM-BDOS`, without `--apply`) has been read and makes sense
-- [ ] the pull request is reviewed
+- [x] all tests, and the large import, pass on macOS with its own Bash 3.2, and on Linux
+- [ ] on the new Mac: the plan of the real drive (`import /Volumes/FSM-BDOS`, without `--apply`) has been read and makes sense
+- [x] the pull request is reviewed
 
 ## 2.2 Complete workspace
 
@@ -27,8 +27,8 @@ In build order. Each step is usable by itself.
 
 | # | Feature | Built on | Done when |
 |---|---|---|---|
-| 1 | `setup`: checks FileVault, Time Machine, free space and tools; installs apps from your own Brewfile | Homebrew Bundle | a dry run changes nothing; a second run finds nothing to do |
-| 2 | `new-project --template basic/software/content/business` | plain folders you can edit in `400_ASSETS/440_TEMPLATES` | without the option, projects stay bare; existing files are never replaced |
+| 1 (built) | `setup`: checks FileVault, Time Machine, free space and tools; installs apps from your own Brewfile | Homebrew Bundle | a dry run changes nothing; a second run finds nothing to do |
+| 2 (built) | `new-project --template basic/software/content/business` | plain folders you can edit in `400_ASSETS/440_TEMPLATES` | without the option, projects stay bare; existing files are never replaced |
 | 3 | `status` as a full overview: projects, inbox, agent rules, drive, last backup | macOS tools | each line that needs attention names the command that fixes it |
 | 4 | `inbox`: suggests a home for each file, moves only the ones you approve | `organize` in simulation mode | nothing moves without approval; unsure stays in the inbox |
 | 5 | `drive`: what is missing or different between Mac and SSD | `rclone check` | read-only on both sides |
