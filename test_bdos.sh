@@ -962,7 +962,7 @@ if [ "$(uname)" = "Darwin" ] && hdiutil create -quiet -size 80m -fs APFS -volnam
   hdiutil detach -quiet -force "$X2"
   expect_exit 1 "disconnected: status does not pretend" "$TR" status --target "$X2/200_PROJECTS"
   hdiutil attach -quiet -nobrowse -mountpoint "$X2" "$SANDBOX/apfs.dmg"
-  expect_exit 0 "connected again: all there" "$TR" verify --target "$X2" --strict
+  expect_exit 0 "connected again: all there" "$TR" verify --target "$X2"; says "nothing is missing" " 0 missing"
   hdiutil detach -quiet -force "$X2" || true
 fi
 
