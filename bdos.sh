@@ -1077,7 +1077,7 @@ run_status() {
 # archive
 # ---------------------------------------------------------------------------
 run_archive() {
-  local item="$ARCHIVE_ITEM" relpath zone dest allowed
+  local item="$ARCHIVE_ITEM" relpath zone dest allowed parent root
 
   while [ "${item%/}" != "$item" ]; do item="${item%/}"; done
   case "$item" in
@@ -1094,6 +1094,18 @@ run_archive() {
     */../*|*/./*)
       warn "ERROR: give the plain path, without '.' or '..' segments."
       exit 2
+      ;;
+  esac
+  # The same folder can be written in more than one way (/tmp is /private/tmp
+  # on macOS, "a//b" is "a/b"), so compare real locations before refusing.
+  case "$item" in
+    "$TARGET"/?*) ;;
+    *)
+      root="$(cd "$TARGET" && pwd -P)"
+      parent="$(cd "$(dirname "$item")" 2>/dev/null && pwd -P || true)"
+      case "$parent/" in
+        "$root"/*) item="$TARGET${parent#"$root"}/${item##*/}" ;;
+      esac
       ;;
   esac
   case "$item" in
@@ -1449,6 +1461,7 @@ import_cleanup() {
 
 # List one kind of entry below the source, without macOS housekeeping and
 # without names holding control characters (those are reported separately).
+# Sorted, so that of two clashing files the same one wins on every run.
 import_find() { # import_find <find tests...>
   (cd "$IMPORT_SOURCE" && find . -mindepth 1 \
     \( -name .DS_Store -o -name .Spotlight-V100 -o -name .fseventsd -o -name .Trashes \
@@ -1456,7 +1469,7 @@ import_find() { # import_find <find tests...>
        -o -name .localized -o -name .apdisk -o -name .com.apple.timemachine.donotpresent \
        -o -name '$RECYCLE.BIN' -o -name 'System Volume Information' \
        -o -name '*[[:cntrl:]]*' \) -prune -o "$@" -print 2>> "$IMPORT_TMP/unreadable" || true) \
-    | sed -e 's|^\./||'
+    | sed -e 's|^\./||' | sort
 }
 
 # The folder map: one SOURCE|DESTINATION per line, built from the v1 map,

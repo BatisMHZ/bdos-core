@@ -338,6 +338,11 @@ expect_exit 0 "archive a single file by absolute path" "$RUN" archive "$A/600_FI
 check "file archived" test "$(cat "$A/900_ARCHIVE/600_FINANCE/620_INVOICES/old.pdf")" = "inv"
 (cd "$A/200_PROJECTS" && "$RUN" archive 201_FINLYFLOW --target "$A" > "$OUT" 2>&1)
 check "archive a project from the current folder" test -f "$A/900_ARCHIVE/200_PROJECTS/201_FINLYFLOW/src/app.ts"
+AL="$SANDBOX/alias"; "$RUN" --target "$SANDBOX/real" > /dev/null 2>&1; ln -s "$SANDBOX/real" "$AL"; echo n > "$SANDBOX/real/800_INBOX/n"; echo m > "$SANDBOX/real/800_INBOX/m"
+expect_exit 0 "archive when the root is reached through a link" "$RUN" archive "$SANDBOX/real/800_INBOX/n" --target "$AL"
+expect_exit 0 "archive when the path has a double slash" "$RUN" archive "$SANDBOX//real/800_INBOX/m" --target "$SANDBOX/real"
+check "both archived" test -f "$SANDBOX/real/900_ARCHIVE/800_INBOX/n" -a -f "$SANDBOX/real/900_ARCHIVE/800_INBOX/m"
+echo o > "$SANDBOX/o"; expect_exit 1 "a file outside the root is still refused" "$RUN" archive "$SANDBOX/o" --target "$AL"
 check "archive logged" test "$(count "$A/000_SYSTEM/030_CHANGELOG" -name '*_archive_*')" -eq 3
 expect_exit 0 "install afterwards" "$RUN" --target "$A"
 check "archived project is not recreated" test ! -e "$A/200_PROJECTS/201_FINLYFLOW"
