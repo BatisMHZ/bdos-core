@@ -629,11 +629,11 @@ kill_at() { # kill_at <description> <tool> <which call> : kills BDOS when it mak
   local dir="$SANDBOX/killat" real; real="$(command -v "$2")"
   rm -rf "$dir"; mkdir "$dir"; N="$SANDBOX/killed"; rm -rf "$N"; "$RUN" --target "$N" > /dev/null 2>&1
   { echo '#!/bin/bash'; echo "echo x >> '$dir/n'"
-    echo "if [ \"\$(wc -l < '$dir/n')\" -eq $3 ]; then touch '$dir/hit'; kill -9 \"\$(cat '$N/.bdos-lock/pid')\"; exit 1; fi"
+    echo "if [ \"\$(wc -l < '$dir/n')\" -eq $3 ]; then touch '$dir/hit'; kill -9 \"\$(readlink '$N/.bdos-lock')\"; exit 1; fi"
     echo "exec '$real' \"\$@\""; } > "$dir/$2"
   chmod +x "$dir/$2"
   (PATH="$dir:$PATH" "$RUN" import "$J" --target "$N" --apply) > /dev/null 2>&1
-  check "$1: killed there" test -f "$dir/hit" -a -d "$N/.bdos-lock"
+  check "$1: killed there" test -f "$dir/hit" -a -L "$N/.bdos-lock"
   expect_exit 5 "$1: running it again finishes" "$RUN" import "$J" --target "$N" --apply
   result "$N" > "$SANDBOX/killed.txt"
   check "$1: same result as without the interruption" cmp -s "$SANDBOX/killref.txt" "$SANDBOX/killed.txt"
@@ -653,21 +653,22 @@ N="$SANDBOX/two"; "$RUN" --target "$N" > /dev/null 2>&1; mkdir "$SANDBOX/slow"
 { echo '#!/bin/bash'; echo 'sleep 2'; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/slow/cp"; chmod +x "$SANDBOX/slow/cp"
 (PATH="$SANDBOX/slow:$PATH" "$RUN" import "$J" --target "$N" --apply) > "$SANDBOX/two.txt" 2>&1 &
 first=$!; tries=0
-while [ ! -s "$N/.bdos-lock/pid" ] && [ "$tries" -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
+while [ ! -L "$N/.bdos-lock" ] && [ "$tries" -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
 expect_exit 1 "a second import is refused" "$RUN" import "$J" --target "$N" --apply
 check "and says why" grep -q "another BDOS command" "$OUT"
 expect_exit 1 "so is a new project" "$RUN" new-project "Second" --target "$N"
 expect_exit 0 "looking is allowed" "$RUN" status --target "$N"
 wait "$first"; check "the first one finishes undisturbed" test "$?" -eq 5
 result "$N" > "$SANDBOX/two.res"; check "with the right result" cmp -s "$SANDBOX/killref.txt" "$SANDBOX/two.res"
-check "the lock is gone" test ! -e "$N/.bdos-lock"
-mkdir "$N/.bdos-lock"; echo 999999 > "$N/.bdos-lock/pid"
+check "the lock is gone" test ! -L "$N/.bdos-lock"
+ln -s 999999 "$N/.bdos-lock"
 expect_exit 0 "a lock left by a killed command does not block" "$RUN" --target "$N"
-mkdir "$N/.bdos-lock"; expect_exit 0 "nor does an empty one" "$RUN" --target "$N"
-check "nothing is left behind" test -z "$(find "$N" -maxdepth 1 -name '.bdos-lock.old*')"
+check "and is cleared away" test ! -L "$N/.bdos-lock" -a ! -e "$N/.bdos-lock.cleanup"
+mkdir "$N/.bdos-lock"; expect_exit 1 "something else with that name is not touched" "$RUN" --target "$N"; rmdir "$N/.bdos-lock"
 names="$SANDBOX/names"; "$RUN" --target "$names" > /dev/null 2>&1
-for p in A B C D; do ("$RUN" new-project "Race $p" --target "$names" > /dev/null 2>&1) & done; wait
-check "simultaneous new projects are all created" test "$(find "$names/200_PROJECTS" -name '*_RACE_*' | wc -l)" -eq 4
+ln -s 999999 "$names/.bdos-lock" # all of them find a dead lock first
+for p in A B C D E F; do ("$RUN" new-project "Race $p" --target "$names" > /dev/null 2>&1) & done; wait
+check "simultaneous new projects are all created" test "$(find "$names/200_PROJECTS" -name '*_RACE_*' | wc -l)" -eq 6
 check "and never share a number" test -z "$(find "$names/200_PROJECTS" -mindepth 1 -maxdepth 1 -type d | sed 's|.*/||; s|_.*||' | sort | uniq -d)"
 
 echo "Import leaves the standard folders usable"

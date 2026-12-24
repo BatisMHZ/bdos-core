@@ -446,7 +446,7 @@ timestamp() { date '+%Y-%m-%d %H:%M %Z'; }
 is_housekeeping() {
   # shellcheck disable=SC2016
   case "$1" in
-    .DS_Store|.Spotlight-V100|.fseventsd|.Trashes|.TemporaryItems|.DocumentRevisions-V100|.VolumeIcon.icns|.localized|.apdisk|.com.apple.timemachine.donotpresent|.bdos-lock|'$RECYCLE.BIN'|'System Volume Information')
+    .DS_Store|.Spotlight-V100|.fseventsd|.Trashes|.TemporaryItems|.DocumentRevisions-V100|.VolumeIcon.icns|.localized|.apdisk|.com.apple.timemachine.donotpresent|.bdos-lock|.bdos-lock.cleanup|'$RECYCLE.BIN'|'System Volume Information')
       return 0 ;;
   esac
   return 1
@@ -582,51 +582,57 @@ write_run_log() { # write_run_log <kind> ; extra lines on stdin
 # ---------------------------------------------------------------------------
 # One writer at a time
 # ---------------------------------------------------------------------------
+# The lock is a link named .bdos-lock whose text is the process number. Making
+# a link either works completely or fails because one exists, so there is no
+# moment in which the lock is there without its owner.
 LOCK=""
 
 on_exit() {
   close_bar
   import_cleanup
-  if [ -n "$LOCK" ]; then rm -f "$LOCK/pid"; rmdir "$LOCK" 2>/dev/null || true; fi
+  if [ -n "$LOCK" ] && [ "$(readlink "$LOCK" 2>/dev/null || true)" = "$$" ]; then rm -f "$LOCK"; fi
 }
 
-lock_owner() { # prints the process in the lock if it is still a running BDOS
-  local pid
-  pid="$(cat "$1/pid" 2>/dev/null || true)"
-  case "$pid" in ""|*[!0-9]*) return 0 ;; esac
-  case "$(ps -p "$pid" -o command= 2>/dev/null || true)" in *bdos*|*"$SCRIPT_NAME"*) printf '%s' "$pid" ;; esac
+is_running_bdos() {
+  case "$1" in ""|*[!0-9]*) return 1 ;; esac
+  case "$(ps -p "$1" -o command= 2>/dev/null || true)" in *bdos*|*"$SCRIPT_NAME"*) return 0 ;; esac
+  return 1
 }
 
 take_lock() {
-  local dir="$TARGET/.bdos-lock" owner stale tries=0 waited=0
+  local lock="$TARGET/.bdos-lock" broom="$TARGET/.bdos-lock.cleanup" owner tries=0
   if [ ! -d "$TARGET" ] || [ "$DRY_RUN" -eq 1 ]; then return 0; fi
-  while [ "$tries" -lt 5 ]; do
-    if mkdir "$dir" 2>/dev/null; then
-      echo "$$" > "$dir/pid"
-      LOCK="$dir"
+  if [ -e "$lock" ] && [ ! -L "$lock" ]; then
+    warn "ERROR: '$lock' is in the way and was not made by BDOS. Move it elsewhere."
+    exit 1
+  fi
+  while [ "$tries" -lt 50 ]; do
+    if ln -s "$$" "$lock" 2>/dev/null; then
+      LOCK="$lock"
       trap on_exit EXIT
       return 0
     fi
-    if [ -L "$dir" ] || { [ -e "$dir" ] && [ ! -d "$dir" ]; }; then break; fi
-    if [ ! -e "$dir" ]; then tries=$((tries + 1)); continue; fi # just released, or not writable
-    if [ ! -s "$dir/pid" ]; then sleep 1; fi # its owner may be writing it now
-    owner="$(lock_owner "$dir")"
-    if [ -n "$owner" ]; then
-      # Most commands take a moment; an import can take hours.
-      if [ "$waited" -lt 5 ]; then waited=$((waited + 1)); sleep 1; continue; fi
-      warn "ERROR: another BDOS command (process $owner) is working on '$TARGET'. Wait until it is done."
-      exit 1
+    owner="$(readlink "$lock" 2>/dev/null || true)"
+    if [ -n "$owner" ] && ! is_running_bdos "$owner"; then
+      # Left behind by a command that was killed. Only one command may clear
+      # it, and only if it is still the same one: a new owner is never evicted.
+      if mkdir "$broom" 2>/dev/null; then
+        if [ "$(readlink "$lock" 2>/dev/null || true)" = "$owner" ]; then rm -f "$lock"; fi
+        rmdir "$broom"
+        continue
+      fi
     fi
-    # Left behind by a command that was killed. Moving it is atomic, so only
-    # one of two waiting commands gets it.
+    # Most commands take a moment; an import can take hours.
     tries=$((tries + 1))
-    stale="$TARGET/.bdos-lock.old.$$"
-    if mv "$dir" "$stale" 2>/dev/null; then
-      if [ -n "$(lock_owner "$stale")" ]; then mv "$stale" "$dir" 2>/dev/null || true; continue; fi
-      rm -f "$stale/pid"; rmdir "$stale" 2>/dev/null || true
-    fi
+    sleep 0.1
   done
-  warn "ERROR: could not lock '$TARGET'. Is the drive writable?"
+  if [ -n "$owner" ] && is_running_bdos "$owner"; then
+    warn "ERROR: another BDOS command (process $owner) is working on '$TARGET'. Wait until it is done."
+  elif [ -d "$broom" ]; then
+    warn "ERROR: a clean-up was interrupted. Delete the empty folder '$broom' and try again."
+  else
+    warn "ERROR: could not lock '$TARGET'. Is the drive writable?"
+  fi
   exit 1
 }
 
