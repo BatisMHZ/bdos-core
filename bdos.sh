@@ -2066,9 +2066,11 @@ inbox_read_texts() {
       w="${w# }"; w="${w% }"
       case "$w" in ""|*[!a-z0-9\ ]*) continue ;; esac
       while IFS= read -r found; do
-        found="${found#"$TARGET/800_INBOX/"}"
-        case "$found" in ""|*/*) continue ;; esac
-        printf '%s\t%s\t%s\n' "$found" "$dest" "$w"
+        # Directly in the inbox? Compared by the folder's name, because macOS
+        # can write the path to the same folder in more than one way.
+        case "$found" in */800_INBOX/*) ;; *) continue ;; esac
+        case "${found##*/800_INBOX/}" in ""|*/*) continue ;; esac
+        printf '%s\t%s\t%s\n' "${found##*/}" "$dest" "$w"
       done <<< "$(mdfind -onlyin "$TARGET/800_INBOX" "kMDItemTextContent == \"*$w*\"cd" 2>/dev/null || true)"
     done
   done < "$IMPORT_TMP/rules"
