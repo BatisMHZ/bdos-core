@@ -2234,7 +2234,7 @@ inbox_move() { # inbox_move <name> <destination folder> ; never replaces anythin
 }
 
 run_inbox() {
-  local name total=0 known=0 answer moved=0
+  local name total=0 known=0 answer moved=0 asked
 
   log "BDOS v$BDOS_VERSION - inbox"
   log "Target: $TARGET"
@@ -2265,7 +2265,10 @@ run_inbox() {
       log "  $name  ->  ?  ($BECAUSE)"
     fi
     if [ "$APPLY" -ne 1 ]; then continue; fi
+    asked=0
     while :; do
+      asked=$((asked + 1))
+      if [ "$asked" -gt 3 ]; then log "    Left in the inbox."; break; fi
       if [ -n "$SUGGESTION" ]; then printf '    Move it there? [y] yes  [Enter] leave it  [q] stop  or type another folder: '
       else printf '    [Enter] leave it  [q] stop  or type a folder: '; fi
       if ! IFS= read -r answer; then answer="q"; fi

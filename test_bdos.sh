@@ -850,12 +850,13 @@ says "an import folder is left to you" "FROM_DRIVE  ->  ?"
 says "a link is left to you" "Rechnung_link  ->  ?"
 rm "$IN/new scan.pdf" "$IN/photo.jpg"; echo z > "$IN/scan0001.pdf"
 # Asked in this order: 2025.., Bordkarte.pdf, Bordkarten, FROM_DRIVE, Gehalts.., Nice.otf, then stop
-printf 'y\n\n\n\n800_INBOX\n/etc\n../x\nnope\n600_FINANCE/650_TAX/\nq\n' > "$SANDBOX/answers"
+printf 'y\n\n\n\n800_INBOX\n../x\n600_FINANCE/650_TAX/\nq\n' > "$SANDBOX/answers"
 inbox --apply < "$SANDBOX/answers" > "$OUT" 2>&1; check "answering" test "$?" -eq 0
 check "yes moves it" test "$(cat "$Q/600_FINANCE/620_INVOICES/2025/2025-03-01_Rechnung_Telekom.pdf" 2>/dev/null)" = "r" -a ! -e "$IN/2025-03-01_Rechnung_Telekom.pdf"
 check "Enter leaves it" test -f "$IN/Bordkarte.pdf"
-check "after four wrong folders, the typed one is used" test "$(find "$Q/600_FINANCE/650_TAX" -maxdepth 1 -type f | wc -l)" -eq 1
+check "after two wrong folders, the typed one is used" test "$(find "$Q/600_FINANCE/650_TAX" -maxdepth 1 -type f | wc -l)" -eq 1
 check "q stops" test -f "$IN/scan0001.pdf" -a -f "$IN/letter.pdf"
+check "saying yes to everything ends, and moves only suggestions" test "$(yes y | PATH="$SANDBOX/spot:$PATH" "$TR" inbox --apply --target "$Q" 2>&1 | grep -c "Left in the inbox")" -ge 1 -a -f "$IN/scan0001.pdf"
 check "moves are logged" grep -rq "Moved: 800_INBOX/2025-03-01_Rechnung" "$Q/000_SYSTEM/030_CHANGELOG"
 inbox --apply < /dev/null > "$OUT" 2>&1; check "without answers nothing moves" test "$?" -eq 0 -a -n "$(grep "0 moved" "$OUT")"
 rm -rf "${IN:?}"/*; echo new > "$IN/Rechnung 2025.pdf"; echo old > "$Q/600_FINANCE/620_INVOICES/2025/Rechnung 2025.pdf"
