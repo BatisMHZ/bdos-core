@@ -536,6 +536,14 @@ check "no half files" test -z "$(find "$N" -maxdepth 1 -name '.bdos-staging*')"
 check "drive disconnected: stops at once" test "$?" -eq 6 -a "$(grep -c "FAILED" "$OUT")" -eq 0 -a -n "$(grep "disconnected" "$OUT")"
 mv "$I.gone" "$I"
 expect_exit 5 "reconnected: finishes" "$RUN" import "$I" --target "$N" --apply
+NT="$SANDBOX/exttarget"; "$RUN" --target "$NT" > /dev/null 2>&1; rm -f "$SANDBOX/unplug/n"
+{ echo '#!/bin/bash'; echo "echo x >> '$SANDBOX/unplug/n'"; echo "if [ \"\$(wc -l < '$SANDBOX/unplug/n')\" -eq 3 ]; then mv '$NT' '$NT.gone'; exit 1; fi"; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/unplug/cp"
+(PATH="$SANDBOX/unplug:$PATH" "$RUN" import "$I" --target "$NT" --apply) > "$OUT" 2>&1
+check "the drive with the tree is disconnected: stops at once" test "$?" -eq 6 -a "$(grep -c "FAILED" "$OUT")" -eq 0 -a -n "$(grep "no longer there" "$OUT")"
+check "and builds nothing in its place" test ! -e "$NT"
+mv "$NT.gone" "$NT"; expect_exit 5 "tree reconnected: finishes" "$RUN" import "$I" --target "$NT" --apply
+check "tree reconnected: nothing failed" grep -q "0 failed, 0 checksum mismatch" "$OUT"
+expect_exit 5 "source and first target still agree" "$RUN" import "$I" --target "$N" --apply
 check "with everything in place" grep -q "0 failed, 0 checksum mismatch" "$OUT"
 
 echo "Import: Git repositories and refusals"
@@ -804,6 +812,14 @@ check "installed only once" test "$(grep -c "^bundle --file" "$M/calls")" -eq 1
 fake fdesetup 'echo "FileVault is Off."'; fake tmutil 'echo "tmutil: No destinations configured."'; fake xcode-select 'exit 2'
 mac > "$OUT" 2>&1; check "points out what is missing" test "$(grep -c "^  todo" "$OUT")" -eq 3
 expect_exit 1 "a Brewfile that is not there" "$RUN" setup --target "$E" --brewfile "$M/none"
+fake fdesetup 'echo "FileVault is On."'; rm -f "$M/calls" "$M/done"
+brewline() { printf 'brew "git"\n%s\n' "$1" > "$M/Brewfile"; rm -f "$M/calls"; mac > "$OUT" 2>&1; }
+for l in 'system "touch /tmp/x"' 'brew "a#{`id`}"' 'brew "x"; system("id")' '`id`' 'brew "x", postinstall: "rm -rf ~"' 'puts 1' 'brew ENV["X"]' 'brew "x" if system "id"' 'cask_args appdir: `id`' 'eval "1"'; do
+  brewline "$l"; check "Brewfile with code is not run: $l" test ! -e "$M/calls" -a -n "$(grep "line 2: " "$OUT")"
+done
+for l in '# comment `id`' 'cask "firefox", args: { appdir: "/Applications" }' 'brew "mysql", restart_service: :changed, link: true, args: ["with-x", "y"]' 'mas "Magnet: a & b (c)", id: 441258766' 'vscode "a.b-c"' 'tap "x/y", "https://example.com/y.git"' 'cask_args appdir: "~/Applications", require_sha: true' "brew 'ripgrep' # fast"; do
+  brewline "$l"; check "plain entry accepted: $l" test -e "$M/calls"
+done
 expect_exit 0 "before BDOS is installed" "$RUN" setup --target "$SANDBOX/notyet"
 check "creates nothing" test ! -e "$SANDBOX/notyet"
 
@@ -912,7 +928,13 @@ expect_exit 0 "search" look BOILER; says "by name" "  300_PERSONAL/330_HOME/Boil
 says "each once" "1 by name, 2 by text."
 check "nothing from outside, nothing from .git" test -z "$(grep -E "secret|\.git" "$OUT")"
 expect_exit 0 "two words" look service boiler; says "both have to be there" "0 by name, 1 by text."
-expect_exit 0 "nothing there" look zebra; expect_exit 0 "odd characters" look '*"[\' ; says "are no problem" "Nothing found"
+expect_exit 0 "nothing there" look zebra; expect_exit 0 "odd characters" look '*"[\' ; says "are no problem" "Nothing found"; says "and the limit is named" "document(s) was NOT searched"
+mkdir "$SANDBOX/spotoff"; printf '#!/bin/bash\n' > "$SANDBOX/spotoff/mdfind"; printf '#!/bin/bash\necho "/x:"; echo "	Indexing disabled."\n' > "$SANDBOX/spotoff/mdutil"; chmod +x "$SANDBOX/spotoff"/*
+off() { PATH="$SANDBOX/spotoff:$PATH" "$TR" search "$@" --target "$F" --plain; }
+expect_exit 0 "Spotlight off" off zebra; says "nothing found is not claimed for documents" "2 PDF, Word and other document(s) was NOT searched: Spotlight is off"
+expect_exit 0 "names and notes without Spotlight" off boiler; says "are still found" "1 by name, 1 by text."
+printf '#!/bin/bash\necho "/x:"; echo "	Indexing enabled."\n' > "$SANDBOX/spotoff/mdutil"
+expect_exit 0 "new documents" off zebra; says "are pointed out" "2 document(s) arrived in the last 10 minutes"
 expect_exit 2 "search without a word" "$TR" search
 
 echo "Agent rules check"
@@ -925,6 +947,23 @@ says "projects without rules" "1 project(s) without rules"; says "Claude Code wi
 mkdir -p "$HOME/.claude"; echo '{ "permissions": { "ask": ["Bash(rm *)", "Bash(mv *)", "Bash(git push *)"] } }' > "$HOME/.claude/settings.json"
 expect_exit 0 "with the ask list" ag; says "is seen" "settings.json names rm, mv and git push"; rm -r "$HOME/.claude"
 rm "$A2/CLAUDE.md"; expect_exit 0 "root rules missing" ag; says "with the fix" "CLAUDE.md      missing. Run: ./bdos.sh update-docs"
+
+if [ "$(uname)" = "Darwin" ] && hdiutil create -quiet -size 80m -fs APFS -volname BDOSAPFS "$SANDBOX/apfs.dmg" > /dev/null 2>&1; then
+  echo "A tree on an external APFS drive"
+  X2="$SANDBOX/apfs"; mkdir "$X2"; hdiutil attach -quiet -nobrowse -mountpoint "$X2" "$SANDBOX/apfs.dmg"
+  expect_exit 0 "install at the top of the drive" "$TR" --target "$X2"
+  expect_exit 0 "verify, strict" "$TR" verify --target "$X2" --strict
+  expect_exit 0 "new project with a template" "$TR" new-project Ext --template software --target "$X2" --no-projects
+  expect_exit 0 "import onto it" "$TR" import "$K" --target "$X2" --apply
+  echo r > "$X2/800_INBOX/Rechnung 2025.pdf"; yes y | "$TR" inbox --apply --target "$X2" > "$OUT" 2>&1
+  check "inbox moves on it" test -f "$X2/600_FINANCE/620_INVOICES/2025/Rechnung 2025.pdf"
+  expect_exit 0 "archive on it" "$TR" archive 200_PROJECTS/201_EXT --target "$X2"
+  hdiutil detach -quiet -force "$X2"
+  expect_exit 1 "disconnected: status does not pretend" "$TR" status --target "$X2/200_PROJECTS"
+  hdiutil attach -quiet -nobrowse -mountpoint "$X2" "$SANDBOX/apfs.dmg"
+  expect_exit 0 "connected again: all there" "$TR" verify --target "$X2" --strict
+  hdiutil detach -quiet -force "$X2" || true
+fi
 
 if [ -f "$HERE/make_package.sh" ] && command -v zip > /dev/null 2>&1 && command -v unzip > /dev/null 2>&1; then
   echo "Installation package"
@@ -940,6 +979,10 @@ if [ -f "$HERE/make_package.sh" ] && command -v zip > /dev/null 2>&1 && command 
   # shellcheck disable=SC2086
   if (cd "$PK" && $sumtool -c SHA256SUMS > /dev/null 2>&1); then bad "damage is noticed"; else ok "damage is noticed"; fi
   expect_exit 0 "installs from the package alone" "$PK/bdos.sh" --target "$SANDBOX/frompack"
+  one="$(cat "$K2"/dist/*.sha256)"; sleep 2; "$K2/make_package.sh" > /dev/null 2>&1
+  check "built twice, the package is the same" test "$one" = "$(cat "$K2"/dist/*.sha256)"
+  # shellcheck disable=SC2086
+  check "with a checksum of its own" bash -c "cd '$K2/dist' && $sumtool -c ./*.sha256"
   check "starts with START_HERE" test -s "$PK/START_HERE.md"
 fi
 

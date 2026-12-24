@@ -49,10 +49,21 @@ jobs:
           done
           cat out.txt; /bin/bash bdos.sh agents --target "$D"; /bin/bash bdos.sh duplicates --target "$D"
           grep -q scan1.pdf out.txt || echo "::warning::Spotlight had not indexed the PDF in time"
+      - name: No tree where a drive should be
+        if: runner.os == 'macOS'
+        run: |
+          if /bin/bash bdos.sh --target /Volumes/NODRIVE/BDOS; then exit 1; fi
+          sudo mkdir /Volumes/GHOST; sudo chmod 777 /Volumes/GHOST
+          if /bin/bash bdos.sh --target /Volumes/GHOST; then exit 1; fi
+          test -z "$(ls -A /Volumes/GHOST)"
+          hdiutil create -quiet -size 60m -fs APFS -volname REALDRIVE r.dmg; hdiutil attach -quiet r.dmg
+          /bin/bash bdos.sh --target /Volumes/REALDRIVE | tail -3
+          /bin/bash bdos.sh verify --strict --target /Volumes/REALDRIVE | tail -2
+          hdiutil detach -quiet -force /Volumes/REALDRIVE
       - name: Build the package
         run: /bin/bash make_package.sh && ls -l dist
       - uses: actions/upload-artifact@v4
         if: runner.os == 'macOS'
         with:
           name: BDOS-package
-          path: dist/*.zip
+          path: dist/

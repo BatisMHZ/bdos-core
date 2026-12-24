@@ -109,7 +109,7 @@ The same rules are written into `README.md` at the BDOS root on install, and the
 | | `./bdos.sh update-docs` | Refresh the rules in an existing tree |
 | | `./bdos.sh save-projects` | Record hand-made project folders in the list |
 
-Add `--target /Volumes/FSM-BDOS` to work on the external drive, and `--dry-run` to preview an install, a new project or an archive. In a terminal BDOS uses colour and symbols; in pipes, logs and for agents it prints plain text (`--plain` and `NO_COLOR` force that).
+Add `--target /Volumes/FSM-BDOS` to work on a tree on an external APFS drive; it works like one on the Mac, and BDOS refuses to start when the drive is not connected. Add `--dry-run` to preview an install, a new project or an archive. In a terminal BDOS uses colour and symbols; in pipes, logs and for agents it prints plain text (`--plain` and `NO_COLOR` force that). Exit code 0 means fine, 1 refused, 2 wrong use, 3 to 6 something to look at; the list is at the top of `bdos.sh`.
 
 **Good habits**
 

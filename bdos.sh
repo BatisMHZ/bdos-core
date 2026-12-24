@@ -471,6 +471,19 @@ fi
 # From here on only the real place counts, checked by the same rules.
 TARGET="$REAL_TARGET"
 guard_root "$TARGET"
+# /Volumes/<name> without a drive behind it is just a folder on the Mac's own
+# disk. Building a tree there would hide the real drive's files later.
+case "$TARGET" in
+  /Volumes/*)
+    volume="${TARGET#/Volumes/}"
+    volume="/Volumes/${volume%%/*}"
+    if [ ! -d "$volume" ] \
+      || [ "$(df -P "$volume" 2>/dev/null | awk 'NR == 2 { print $1 }')" = "$(df -P /Volumes 2>/dev/null | awk 'NR == 2 { print $1 }')" ]; then
+      warn "SAFETY ABORT: there is no drive at '$volume'. Is it connected? Nothing was changed."
+      exit 1
+    fi
+    ;;
+esac
 
 if [ -e "$TARGET" ] && [ ! -d "$TARGET" ]; then
   warn "SAFETY ABORT: target '$TARGET' exists and is not a folder."
@@ -1829,8 +1842,26 @@ run_setup() {
   if [ "$TODO_COUNT" -eq 0 ]; then log "Done. This Mac is ready."; else log "$TODO_COUNT thing(s) to do, see above. setup changes no settings itself."; fi
 }
 
+# Homebrew runs a Brewfile as a program, even to check it. So BDOS only hands
+# over a file in which every line is a plain entry, and prints the first other
+# line. postinstall is a command of its own and does not count as plain.
+brewfile_odd_line() {
+  awk '
+    { line = $0
+      sub(/^[ \t]+/, "", line)
+      if (line == "" || substr(line, 1, 1) == "#") next
+      bad = (line ~ /#[{@$]|\\|`|postinstall/)
+      gsub(/"[^"]*"/, "S", line); gsub(/\047[^\047]*\047/, "S", line)
+      sub(/[ \t]*#.*$/, "", line); gsub(/[ \t]+/, " ", line); sub(/ $/, "", line)
+      v = "(S|true|false|[0-9]+|:[a-z_]+|\\[ ?(S( ?, ?S)*)? ?\\]|\\{ ?([a-z_]+: ?(S|true|false|:[a-z_]+)( ?, ?)?)* ?\\})"
+      entry = "^(tap|brew|cask|mas|vscode|go|cargo|uv|npm|krew|flatpak) S( ?, ?S)?( ?, ?[a-z_]+: ?" v ")*$"
+      args = "^cask_args [a-z_]+: ?" v "( ?, ?[a-z_]+: ?" v ")*$"
+      if (bad || (line !~ entry && line !~ args)) { print NR ": " $0; exit }
+    }' "$1"
+}
+
 setup_apps() {
-  local brew="" b list
+  local brew="" b list odd
   if [ -z "$BREWFILE" ]; then
     for b in "$SCRIPT_DIR/Brewfile" "$TARGET/000_SYSTEM/Brewfile"; do
       if [ -f "$b" ]; then BREWFILE="$b"; break; fi
@@ -1850,10 +1881,19 @@ setup_apps() {
   fi
   list="$(grep -cE '^[[:space:]]*(brew|cask|mas|vscode|tap)[[:space:]]' "$BREWFILE" || true)"
   if [ -z "$brew" ]; then setup_todo "Apps" "$list in $BREWFILE, waiting for Homebrew"; return 0; fi
+  odd="$(brewfile_odd_line "$BREWFILE")"
+  if [ -n "$odd" ]; then
+    setup_todo "Apps" "$BREWFILE has a line that is more than a plain entry, so setup does not run it:"
+    log "                 line $odd"
+    return 0
+  fi
   if "$brew" bundle check --file="$BREWFILE" > /dev/null 2>&1; then
     setup_ok "Apps" "all $list from $BREWFILE are installed"
   elif [ "$APPLY" -ne 1 ]; then
-    setup_todo "Apps" "not all $list from $BREWFILE are installed. Read that file, then: ./$SCRIPT_NAME setup --apply"
+    setup_todo "Apps" "not all $list from $BREWFILE are installed. To install what is missing: ./$SCRIPT_NAME setup --apply"
+    log ""
+    log "The list"
+    grep -E '^[[:space:]]*(brew|cask|mas|vscode)[[:space:]]' "$BREWFILE" | sed -e 's/^[[:space:]]*/  /' -e 's/,.*//' -e 's/"//g' | log_lines
   else
     log ""
     log "Installing from $BREWFILE with Homebrew:"
@@ -2208,6 +2248,9 @@ run_inbox() {
   inbox_all_rules > "$IMPORT_TMP/rules"
   : > "$IMPORT_TMP/moved"
   (cd "$TARGET/800_INBOX" && find . -mindepth 1 -maxdepth 1 ! -name '.*' ! -name '*[[:cntrl:]]*' | sed 's|^\./||' | sort) > "$IMPORT_TMP/items"
+  if [ -n "$(cd "$TARGET/800_INBOX" && find . -mindepth 1 -maxdepth 1 -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" | head -n 1)" ]; then
+    log "  note     something here has a line break or tab in its name and is left out; rename it in Finder"
+  fi
   if [ ! -s "$IMPORT_TMP/items" ]; then log "Done. The inbox is empty."; return 0; fi
   inbox_read_texts > "$IMPORT_TMP/texts"
 
@@ -2550,6 +2593,13 @@ import_check_source() { # stop at once when the drive is gone
   exit 6
 }
 
+import_check_target() { # the same for a tree on an external drive
+  if [ -d "$TARGET/000_SYSTEM" ] && [ -d "$IMPORT_STAGE" ]; then return 0; fi
+  warn "STOPPED: '$TARGET' is no longer there. Was the drive disconnected?"
+  warn "Reconnect it and run the same command again; finished files are recognised."
+  exit 6
+}
+
 import_progress() { # at most one line every five seconds
   if [ "$PRETTY" -eq 1 ]; then progress_bar "$@"; return 0; fi
   if [ $((SECONDS - IMPORT_TICK)) -lt 5 ]; then return 0; fi
@@ -2569,6 +2619,7 @@ import_copy_batch() {
       continue
     fi
     import_check_source
+    import_check_target
     import_record FAILED - "$from" "$to"
     free="$(df -Pk "$TARGET" | awk 'NR == 2 { print $4 }')"
     if [ "$free" -lt 10240 ]; then
@@ -2580,6 +2631,7 @@ import_copy_batch() {
   cut -f 1 "$IMPORT_TMP/staged" > "$IMPORT_TMP/h.copy.list"
   import_hashes "$IMPORT_SOURCE" "$IMPORT_TMP/h.src.list" > "$IMPORT_TMP/h.src"
   import_check_source
+  import_check_target
   import_hashes "$IMPORT_STAGE/f" "$IMPORT_TMP/h.copy.list" > "$IMPORT_TMP/h.copy"
   awk -F'\t' '
     FILENAME == ARGV[1] { s[$2] = $1; next }
@@ -3066,8 +3118,29 @@ run_search() {
   if [ ! -s "$IMPORT_TMP/by-name" ]; then sort -u "$IMPORT_TMP/texts" | sed 's/^/  /' > "$IMPORT_TMP/by-text"; fi
   if [ -s "$IMPORT_TMP/by-name" ]; then log "In the name"; show_some "$IMPORT_TMP/by-name" 25; log ""; found=1; fi
   if [ -s "$IMPORT_TMP/by-text" ]; then log "In the text"; show_some "$IMPORT_TMP/by-text" 25; log ""; found=1; fi
-  if [ "$found" -eq 0 ]; then log "Nothing found."; return 0; fi
+  search_limits "$spotlight"
+  if [ "$found" -eq 0 ]; then log "Nothing found in what could be searched."; return 0; fi
   log "$(count_lines < "$IMPORT_TMP/by-name") by name, $(count_lines < "$IMPORT_TMP/by-text") by text."
+}
+
+search_limits() { # says what the search could not see
+  local documents new state=""
+  documents="$(grep -ciE '\.(pdf|docx?|pages|rtf|odt|xlsx?|numbers|pptx?|key)$' "$IMPORT_TMP/all" || true)"
+  if [ "$documents" -eq 0 ]; then return 0; fi
+  if ! command -v mdfind > /dev/null 2>&1; then state="there is no Spotlight on this computer"
+  elif [ "$1" -ne 1 ]; then state="Spotlight cannot look for \" * or \\"
+  else
+    case "$(mdutil -s "$TARGET" 2>/dev/null || true)" in
+      *"Indexing enabled"*|"") ;;
+      *) state="Spotlight is off for this drive. Switch it on with: sudo mdutil -i on \"$TARGET\"" ;;
+    esac
+  fi
+  if [ -n "$state" ]; then
+    log "  note     the text of $documents PDF, Word and other document(s) was NOT searched: $state"
+    return 0
+  fi
+  new="$(cd "$TARGET" && find . -type f \( -iname '*.pdf' -o -iname '*.doc*' -o -iname '*.pages' \) -cmin -10 2>/dev/null | count_lines)"
+  if [ "$new" -gt 0 ]; then log "  note     $new document(s) arrived in the last 10 minutes; Spotlight may not know their text yet"; fi
 }
 
 search_ours() { # Spotlight's full paths as paths in this tree, only real files of it

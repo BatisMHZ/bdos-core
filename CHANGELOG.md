@@ -12,6 +12,9 @@
 - New command `agents`: checks that Claude Code, Codex and Cursor get the rules, for the root and every project.
 - Installation package: `make_package.sh` builds a zip with checksums that installs without GitHub.
 - Two guides: `docs/NEW_MAC.md` and `docs/DAILY_USE.md`.
+- `setup` never runs a Brewfile that contains more than plain entries, because Homebrew executes it as code, even to check it.
+- `search` says when Spotlight is off or has not read new documents yet, instead of claiming that nothing exists.
+- A tree on an external drive: refused when no drive is connected at `/Volumes/<name>`, and an import stops at once when it is pulled out.
 - Handovers between AI tools: `HANDOVER.md`, `TASKS.md` and `DECISIONS.md`, with rules for agents to read and update them.
 
 ## 2.1.0 - 2026-12-24

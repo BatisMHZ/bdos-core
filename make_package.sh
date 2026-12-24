@@ -36,7 +36,13 @@ chmod 755 "$BOX/$NAME"/*.sh
   if command -v shasum > /dev/null 2>&1; then sum=(shasum -a 256); else sum=(sha256sum); fi
   find . -type f ! -name SHA256SUMS | sed 's|^\./||' | sort | tr '\n' '\0' | xargs -0 "${sum[@]}" > SHA256SUMS
 )
-rm -f "dist/$NAME.zip"
-(cd "$BOX" && zip -q -X -r "$NAME.zip" "$NAME")
+# The same commit gives the same zip: fixed order, and the commit's own date.
+STAMP="$(TZ=UTC0 git log -1 --date=format-local:%Y%m%d%H%M.%S --format=%cd 2>/dev/null || echo 202601010000.00)"
+export TZ=UTC0
+find "$BOX/$NAME" -exec touch -t "$STAMP" {} +
+rm -f "dist/$NAME.zip" "dist/$NAME.zip.sha256"
+(cd "$BOX" && find "$NAME" -type f | sort | zip -q -X "$NAME.zip" -@)
 mv "$BOX/$NAME.zip" "dist/$NAME.zip"
-echo "dist/$NAME.zip"
+if command -v shasum > /dev/null 2>&1; then sum=(shasum -a 256); else sum=(sha256sum); fi
+(cd dist && "${sum[@]}" "$NAME.zip" > "$NAME.zip.sha256")
+cat "dist/$NAME.zip.sha256"
