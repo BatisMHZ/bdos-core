@@ -147,7 +147,7 @@ Add `--target /Volumes/FSM-BDOS` to work on the external drive, and `--dry-run` 
 
 ## Inbox
 
-`./bdos.sh inbox` suggests where each file belongs and moves nothing. It looks at the name first (`Rechnung`, `payslip`, the name of a project), then at the text inside, which Spotlight has already read, PDFs included. If the text fits several places, or nothing fits, it says so instead of guessing.
+`./bdos.sh inbox` suggests where each file belongs and moves nothing. It looks at the name first (`Rechnung`, `payslip`, the name of a project), then at the text inside, read with what macOS already has, for PDF, Word and text files. A scan that is only a picture has no text to read. If the text fits several places, or nothing fits, it says so instead of guessing.
 
 With `--apply` it asks about each file: `y` moves it, Enter leaves it, `q` stops, or type another folder. A file never replaces another one, and every move is written to `000_SYSTEM/030_CHANGELOG`.
 

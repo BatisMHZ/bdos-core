@@ -666,7 +666,7 @@ take_lock() {
     warn "ERROR: '$lock' is in the way and was not made by BDOS. Move it elsewhere."
     exit 1
   fi
-  while [ "$tries" -lt 50 ]; do
+  while [ "$tries" -lt 300 ]; do
     if ln -s "$$" "$lock" 2>/dev/null; then
       LOCK="$lock"
       trap on_exit EXIT
@@ -682,8 +682,12 @@ take_lock() {
         continue
       fi
     fi
-    # Most commands take a moment; an import can take hours.
+    # Most commands take a moment, so wait up to half a minute. An import, or
+    # an inbox that is waiting for answers, can take hours: then five seconds.
     tries=$((tries + 1))
+    if [ "$tries" -ge 50 ]; then
+      case "$(ps -p "${owner:-0}" -o command= 2>/dev/null || true)" in *" import "*|*" inbox"*|*" upgrade"*) break ;; esac
+    fi
     sleep 0.1
   done
   if [ -n "$owner" ] && is_running_bdos "$owner"; then
@@ -2076,6 +2080,29 @@ inbox_read_texts() {
   done < "$IMPORT_TMP/rules"
 }
 
+# Spotlight needs a minute or two for a new file. Its own reader can be asked
+# directly; that takes a moment per document, so only for those that need it.
+DIRECT_READS=0
+inbox_read_one() {
+  local name="$1" text words dest w
+  local -a list
+  case "$(plain_words "${name##*.}")" in pdf|txt|md|rtf|doc|docx|odt|pages|html|htm|eml) ;; *) return 0 ;; esac
+  if ! command -v mdimport > /dev/null 2>&1 || [ "$DIRECT_READS" -ge 50 ]; then return 0; fi
+  if NAME_="$name" awk -F'\t' '$1 == ENVIRON["NAME_"] { found = 1 } END { exit !found }' "$IMPORT_TMP/texts"; then return 0; fi
+  DIRECT_READS=$((DIRECT_READS + 1))
+  text="$(mdimport -t -d3 "$TARGET/800_INBOX/$name" 2>&1 | sed -n 's/^ *kMDItemTextContent = //p' | sed 's/\\n/ /g' || true)"
+  if [ -z "$text" ]; then return 0; fi
+  text="$(plain_words "$text")"
+  while IFS='|' read -r words dest; do
+    IFS=',' read -ra list <<< "$words"
+    for w in "${list[@]}"; do
+      w="${w# }"; w="${w% }"
+      if [ -z "$w" ]; then continue; fi
+      case "$text" in *"$w"*) printf '%s\t%s\t%s\n' "$name" "$dest" "$w" >> "$IMPORT_TMP/texts" ;; esac
+    done
+  done < "$IMPORT_TMP/rules"
+}
+
 # Sets SUGGESTION (empty: unsure) and BECAUSE.
 inbox_suggest() {
   local name="$1" plain words dest w p short places
@@ -2103,6 +2130,7 @@ inbox_suggest() {
     case "$name" in
       *.[tT][tT][fF]|*.[oO][tT][fF]|*.[wW][oO][fF][fF]|*.[wW][oO][fF][fF]2) SUGGESTION="400_ASSETS/430_FONTS"; BECAUSE="a font" ;;
       *)
+        inbox_read_one "$name"
         # Text says less than a name, so it has to point to one place only.
         places="$(NAME_="$name" awk -F'\t' '$1 == ENVIRON["NAME_"] { print $2 }' "$IMPORT_TMP/texts" | sort -u)"
         case "$(printf '%s\n' "$places" | count_lines)" in

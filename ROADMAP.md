@@ -30,7 +30,7 @@ In build order. Each step is usable by itself.
 | 1 (built) | `setup`: checks FileVault, Time Machine, free space and tools; installs apps from your own Brewfile | Homebrew Bundle | a dry run changes nothing; a second run finds nothing to do |
 | 2 (built) | `new-project --template basic/software/content/business` | plain folders you can edit in `400_ASSETS/440_TEMPLATES` | without the option, projects stay bare; existing files are never replaced |
 | 3 (built) | `status` as a full overview: projects, inbox, agent rules, drive, last backup | macOS tools | each line that needs attention names the command that fixes it |
-| 4 (built) | `inbox`: suggests a home for each file, moves only the ones you approve | Spotlight, which already reads the text of PDFs; `organize` would have needed Python and a second set of rules | nothing moves without approval; unsure stays in the inbox |
+| 4 (built) | `inbox`: suggests a home for each file, moves only the ones you approve | Spotlight and its document reader, which already read PDF and Word; `organize` would have needed Python and a second set of rules | nothing moves without approval; unsure stays in the inbox |
 | 5 | `drive`: what is missing or different between Mac and SSD | `rclone check` | read-only on both sides |
 | 6 | `duplicates`: lists identical files | Czkawka CLI | report only, no delete option |
 | 7 | `search`: by name and content, limited to BDOS | Spotlight; ripgrep if installed | finds a known note and a known PDF |

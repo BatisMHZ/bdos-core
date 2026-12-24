@@ -713,7 +713,8 @@ check "and is cleared away" test ! -L "$N/.bdos-lock" -a ! -e "$N/.bdos-lock.cle
 mkdir "$N/.bdos-lock"; expect_exit 1 "something else with that name is not touched" "$RUN" --target "$N"; rmdir "$N/.bdos-lock"
 names="$SANDBOX/names"; "$RUN" --target "$names" > /dev/null 2>&1
 ln -s 999999 "$names/.bdos-lock" # all of them find a dead lock first
-for p in A B C D E F; do ("$RUN" new-project "Race $p" --target "$names" > /dev/null 2>&1) & done; wait
+for p in A B C D E F; do ("$RUN" new-project "Race $p" --target "$names" > "$SANDBOX/race_$p.txt" 2>&1 || echo "exit $?" >> "$SANDBOX/race_$p.txt") & done; wait
+grep -h -E "ERROR|exit" "$SANDBOX"/race_?.txt
 check "simultaneous new projects are all created" test "$(find "$names/200_PROJECTS" -name '*_RACE_*' | wc -l)" -eq 6
 check "and never share a number" test -z "$(find "$names/200_PROJECTS" -mindepth 1 -maxdepth 1 -type d | sed 's|.*/||; s|_.*||' | sort | uniq -d)"
 
@@ -813,6 +814,8 @@ echo g > "$IN/garden-plan sketch.png"; echo f > "$IN/Nice.otf"; echo u > "$IN/sc
 echo t > "$IN/Rechnung garden plan 2026.pdf"; mkdir "$IN/FROM_DRIVE" "$IN/Bordkarten"; ln -s "$OUTSIDE" "$IN/Rechnung_link"; echo b > "$IN/Bordkarte.pdf"; touch "$IN/.DS_Store"
 mkdir "$SANDBOX/spot"; { echo '#!/bin/bash'; echo "case \"\$3\" in *krankenkasse*) echo '$IN/letter.pdf'; echo '$IN/mixed.pdf' ;; *mietvertrag*) echo '$IN/mixed.pdf' ;; esac"; } > "$SANDBOX/spot/mdfind"; chmod +x "$SANDBOX/spot/mdfind"
 inbox() { PATH="$SANDBOX/spot:$PATH" "$TR" inbox --target "$Q" "$@"; }
+echo n > "$IN/new scan.pdf"; echo n > "$IN/photo.jpg"
+{ echo '#!/bin/bash'; echo "echo '    kMDItemKind = x;'; case \"\$3\" in *'new scan.pdf') echo '    kMDItemTextContent = \"Ihr\\nMietvertrag vom Montag\";' ;; *photo.jpg) echo '    kMDItemTextContent = \"Reisepass\";' ;; esac"; } > "$SANDBOX/spot/mdimport"; chmod +x "$SANDBOX/spot/mdimport"
 snapshot "$Q" > "$SANDBOX/q1"; expect_exit 0 "suggest" inbox --plain; snapshot "$Q" > "$SANDBOX/q2"
 check "suggesting moves nothing" cmp -s "$SANDBOX/q1" "$SANDBOX/q2"
 says() { check "$1" grep -qF -- "$2" "$OUT"; }
@@ -823,10 +826,13 @@ says "project by name" "garden-plan sketch.png  ->  200_PROJECTS/201_GARDEN_PLAN
 says "money before project" "Rechnung garden plan 2026.pdf  ->  600_FINANCE/620_INVOICES/2026"
 says "a font" "Nice.otf  ->  400_ASSETS/430_FONTS"
 says "by its text" "letter.pdf  ->  300_PERSONAL/320_HEALTH  (text: krankenkasse)"
+says "a new file Spotlight has not indexed is read directly" "new scan.pdf  ->  300_PERSONAL/330_HOME  (text: mietvertrag)"
+says "pictures are not read" "photo.jpg  ->  ?"
 says "text that fits two places is unsure" "mixed.pdf  ->  ?"
 says "unknown is unsure" "scan0001.pdf  ->  ?"
 says "an import folder is left to you" "FROM_DRIVE  ->  ?"
 says "a link is left to you" "Rechnung_link  ->  ?"
+rm "$IN/new scan.pdf" "$IN/photo.jpg"; echo z > "$IN/scan0001.pdf"
 # Asked in this order: 2025.., Bordkarte.pdf, Bordkarten, FROM_DRIVE, Gehalts.., Nice.otf, then stop
 printf 'y\n\n\n\n800_INBOX\n/etc\n../x\nnope\n600_FINANCE/650_TAX/\nq\n' > "$SANDBOX/answers"
 inbox --apply < "$SANDBOX/answers" > "$OUT" 2>&1; check "answering" test "$?" -eq 0
