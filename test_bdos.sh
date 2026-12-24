@@ -61,7 +61,8 @@ check "project 201_FINLYFLOW, bare" test -d "$B/200_PROJECTS/201_FINLYFLOW" -a -
 check "project 205_BDOS_FMS" test -d "$B/200_PROJECTS/205_BDOS_FMS"
 check "README with the zone tests" grep -q "600_FINANCE.*money" "$B/README.md"
 check "AGENTS.md" test -s "$B/AGENTS.md"
-check "only two files at the root" test "$(count "$B" -maxdepth 1 -type f)" -eq 2
+check "CLAUDE.md loads AGENTS.md" test "$(cat "$B/CLAUDE.md")" = "@AGENTS.md"
+check "only three files at the root" test "$(count "$B" -maxdepth 1 -type f)" -eq 3
 check "run log" test "$(count "$B/000_SYSTEM/030_CHANGELOG" -name '*_install_*')" -eq 1
 expect_exit 0 "verify passes, strict" "$RUN" verify --strict
 check "verify says clean" grep -q "complete and clean" "$OUT"
@@ -303,7 +304,14 @@ echo x > "$S/800_INBOX/new.pdf"; echo x > "$S/800_INBOX/old.pdf"; mkdir "$S/800_
 touch -t 202001010000 "$S/800_INBOX/old.pdf" "$S/800_INBOX/old folder"
 mkdir "$S/Arrange later"
 expect_exit 0 "status with a stale inbox and a stray folder" "$RUN" status --target "$S"
-check "counts items and stale ones" grep -q "3 item(s), 2 older than a week" "$OUT"
+check "old files that just arrived are not stale" grep -q "3 item(s), none older than a week" "$OUT"
+# Arrival time cannot be faked, so a stand-in find looks for recent items instead.
+mkdir "$SANDBOX/shim"
+{ echo '#!/bin/bash'; echo 'a=(); for x in "$@"; do if [ "$x" = "+7" ]; then x="-7"; fi; a+=("$x"); done'; echo "exec $(command -v find) \"\${a[@]}\""; } > "$SANDBOX/shim/find"
+chmod +x "$SANDBOX/shim/find"
+PATH="$SANDBOX/shim:$PATH" "$RUN" status --target "$S" > "$OUT" 2>&1
+check "items waiting over a week are counted" grep -q "3 item(s), 3 older than a week" "$OUT"
+"$RUN" status --target "$S" > "$OUT" 2>&1
 check "counts out-of-place folders without listing them" grep -q "0 missing, 1 out of place" "$OUT"
 check "no detail lines in status" test -z "$(grep -e STRAY -e MISSING "$OUT")"
 rmdir "$S/Arrange later"; rm -r "$S/800_INBOX/new.pdf" "$S/800_INBOX/old.pdf" "$S/800_INBOX/old folder"
@@ -357,6 +365,193 @@ expect_exit 2 "new-project without a name" "$RUN" new-project
 expect_exit 2 "missing custom project list" "$RUN" --target "$SANDBOX/x" --projects-file "$SANDBOX/none.txt"
 expect_exit 0 "--help" "$RUN" --help
 expect_exit 0 "--version" "$RUN" --version
+
+echo "Documents of an older version"
+D="$SANDBOX/docs"
+"$RUN" --target "$D" > /dev/null 2>&1
+expect_exit 0 "nothing to update on a fresh tree" "$RUN" update-docs --target "$D"
+check "says so" grep -q "already up to date" "$OUT"
+echo "my own rule" >> "$D/AGENTS.md"
+"$RUN" verify --target "$D" > "$OUT" 2>&1
+check "a hand edit is not outdated" grep -q " 0 notes" "$OUT"
+for f in README.md AGENTS.md; do
+  sed -e 's/structure v[0-9.]*\./structure v1.9.9./' "$D/$f" > "$SANDBOX/doc" && cat "$SANDBOX/doc" > "$D/$f"
+done
+expect_exit 0 "verify still passes, strict" "$RUN" verify --target "$D" --strict
+check "verify points out both" test "$(grep -c "another BDOS version" "$OUT")" -eq 2
+expect_exit 0 "install leaves them alone" "$RUN" --target "$D"
+check "but points them out" test "$(grep -c "another BDOS version" "$OUT")" -eq 2
+snapshot "$D" > "$SANDBOX/u1"; expect_exit 0 "dry run" "$RUN" update-docs --target "$D" --dry-run; snapshot "$D" > "$SANDBOX/u2"
+check "dry run changes nothing" cmp -s "$SANDBOX/u1" "$SANDBOX/u2"
+check "dry run kept the old text" grep -q "v1.9.9" "$D/AGENTS.md"
+expect_exit 0 "update-docs" "$RUN" update-docs --target "$D"
+check "new rules in place" grep -q "Where does it go" "$D/AGENTS.md"
+check "no old version left" test -z "$(grep -l "v1.9.9" "$D/README.md" "$D/AGENTS.md")"
+check "old ones archived, hand edit included" grep -rq "my own rule" "$D/900_ARCHIVE/000_SYSTEM/BDOS_DOCS"
+expect_exit 0 "verify is clean afterwards" "$RUN" verify --target "$D" --strict
+check "without notes" grep -q " 0 notes" "$OUT"
+rm "$D/CLAUDE.md"; "$RUN" verify --target "$D" > "$OUT" 2>&1
+check "a missing CLAUDE.md is pointed out" grep -q "no CLAUDE.md yet" "$OUT"
+expect_exit 0 "update-docs adds it" "$RUN" update-docs --target "$D"
+check "and it loads the rules" grep -q "^@AGENTS.md" "$D/CLAUDE.md"
+echo "my own" > "$D/CLAUDE.md"
+expect_exit 0 "a CLAUDE.md of your own" "$RUN" update-docs --target "$D"
+check "is kept" test "$(cat "$D/CLAUDE.md")" = "my own"
+check "with a hint" grep -q "add this line" "$OUT"
+mkdir "$SANDBOX/other"; echo mine > "$SANDBOX/other/README.md"
+expect_exit 1 "refuses a folder that is not BDOS" "$RUN" update-docs --target "$SANDBOX/other"
+check "its README is untouched" test "$(cat "$SANDBOX/other/README.md")" = "mine"
+
+echo "Links never lead outside the tree"
+L="$SANDBOX/links"; OUTSIDE="$SANDBOX/outside"; mkdir -p "$OUTSIDE" "$L/000_SYSTEM/04_SOPS" "$L/750_VAULT"
+echo keep > "$OUTSIDE/keep.md"; echo x > "$L/000_SYSTEM/04_SOPS/x.md"; ln -s "$OUTSIDE" "$L/750_VAULT/05_PLAYBOOKS"
+expect_exit 5 "upgrade reports a linked folder" "$RUN" upgrade --apply --target "$L"
+check "files behind the link stay" test -f "$OUTSIDE/keep.md"
+L="$SANDBOX/links2"; "$RUN" --target "$L" > /dev/null 2>&1; rmdir "$L/900_ARCHIVE"; ln -s "$OUTSIDE" "$L/900_ARCHIVE"; echo f > "$L/800_INBOX/f"
+expect_exit 1 "archive refuses a linked zone" "$RUN" archive 800_INBOX/f --target "$L"
+expect_exit 1 "install refuses it too" "$RUN" --target "$L"
+check "nothing arrived outside" test "$(ls "$OUTSIDE")" = "keep.md"
+L="$SANDBOX/links3"; "$RUN" --target "$L" > /dev/null 2>&1; ln -s "$OUTSIDE" "$L/700_KNOWLEDGE/720_NOTES/ext"
+expect_exit 1 "archive refuses a path through a link" "$RUN" archive 700_KNOWLEDGE/720_NOTES/ext/keep.md --target "$L"
+check "the file is still there" test -f "$OUTSIDE/keep.md"
+
+echo "Import from an old drive"
+I="$SANDBOX/FSM-BDOS"; N="$SANDBOX/newmac"
+mkdir -p "$I/750_VAULT/03_NOTES" "$I/750_VAULT/05_PLAYBOOKS" "$I/000_SYSTEM/04_SOPS" "$I/600_FINANCE/03_INVOICES/2025" "$I/001_PERSONAL/Family" \
+  "$I/200_PROJECTS/201_Finlyflow/empty" "$I/200_PROJECTS/OLD NAME" "$I/300_CONTENT/clips" "$I/Arrange later" "$I/800_INBOX/01_TO_SORT" "$I/750_VAULT/02_IDEAS"
+echo note > "$I/750_VAULT/03_NOTES/Größe & co.md"; echo sop > "$I/000_SYSTEM/04_SOPS/how.md"; echo play > "$I/750_VAULT/05_PLAYBOOKS/how.md"
+echo inv > "$I/600_FINANCE/03_INVOICES/2025/a b.pdf"; echo tree > "$I/001_PERSONAL/Family/tree.txt"; echo app > "$I/200_PROJECTS/201_Finlyflow/app.ts"
+echo old > "$I/200_PROJECTS/OLD NAME/o.txt"; echo clip > "$I/300_CONTENT/clips/1.mov"; echo later > "$I/Arrange later/l.txt"; echo readme > "$I/README.md"
+echo scan > "$I/800_INBOX/01_TO_SORT/scan.pdf"; echo b > "$I/800_INBOX/back\\slash.txt"; echo dash > "$I/800_INBOX/-dash.txt"
+echo meta > "$I/800_INBOX/01_TO_SORT/._scan.pdf"; touch "$I/.DS_Store"; ln -s app.ts "$I/200_PROJECTS/201_Finlyflow/link.ts"; ln -s "$OUTSIDE" "$I/750_VAULT/03_NOTES/ext"
+touch -t 202001010000 "$I/600_FINANCE/03_INVOICES/2025/a b.pdf"
+"$RUN" --target "$N" > /dev/null 2>&1
+snapshot "$N" > "$SANDBOX/n1"; snapshot "$I" > "$SANDBOX/i1"; content_sums "$I" > "$SANDBOX/i1sum"
+expect_exit 0 "plan" "$RUN" import "$I" --target "$N"
+snapshot "$N" > "$SANDBOX/n2"; check "plan copies nothing" cmp -s "$SANDBOX/n1" "$SANDBOX/n2"
+check "plan shows the mapping" grep -q "750_VAULT/03_NOTES  ->  700_KNOWLEDGE/720_NOTES" "$OUT"
+expect_exit 0 "plan with every file" "$RUN" import "$I" --target "$N" --list
+check "lists one file" grep -q "2025/a b.pdf  ->  600_FINANCE/620_INVOICES/2025/a b.pdf" "$OUT"
+expect_exit 5 "apply: one clash to review" "$RUN" import "$I" --target "$N" --apply
+check "no failures, no mismatches" grep -q "1 to review, 0 failed, 0 checksum mismatch" "$OUT"
+check "notes" test -f "$N/700_KNOWLEDGE/720_NOTES/Größe & co.md"
+check "invoice" test -f "$N/600_FINANCE/620_INVOICES/2025/a b.pdf"
+check "file date kept" test -n "$(find "$N/600_FINANCE/620_INVOICES/2025/a b.pdf" -mtime +300)"
+check "custom personal folder" test -f "$N/300_PERSONAL/Family/tree.txt"
+check "project lands in the folder with its number" test -f "$N/200_PROJECTS/201_FINLYFLOW/app.ts"
+check "empty project folder kept" test -d "$N/200_PROJECTS/201_FINLYFLOW/empty"
+check "content became a project" test "$(find "$N/200_PROJECTS" -path "*/2[0-9][0-9]_CONTENT/clips/1.mov" | wc -l)" -eq 1
+check "unknown folder goes to the inbox" test -f "$N/800_INBOX/FROM_FSM_BDOS/Arrange later/l.txt"
+check "backslash and dash names" test -f "$N/800_INBOX/back\\slash.txt" -a -f "$N/800_INBOX/-dash.txt"
+check "both clashing files kept" test "$(cat "$N/700_KNOWLEDGE/730_PLAYBOOKS/how.md" "$N/800_INBOX/IMPORT_REVIEW/750_VAULT/05_PLAYBOOKS/how.md" | sort | tr '\n' ' ')" = "play sop "
+check "macOS side file left out" test ! -e "$N/800_INBOX/._scan.pdf"
+check "links stay links" test -L "$N/200_PROJECTS/201_FINLYFLOW/link.ts" -a -L "$N/700_KNOWLEDGE/720_NOTES/ext"
+check "root README not replaced" grep -q "structure v" "$N/README.md"
+check "manifest with checksums" test "$(cat "$N"/000_SYSTEM/030_CHANGELOG/*_import_*.tsv | grep -c "^copied")" -ge 11
+snapshot "$I" > "$SANDBOX/i2"; content_sums "$I" > "$SANDBOX/i2sum"
+check "source unchanged" cmp -s "$SANDBOX/i1" "$SANDBOX/i2"
+check "source content unchanged" cmp -s "$SANDBOX/i1sum" "$SANDBOX/i2sum"
+echo "edited on the Mac" > "$N/300_PERSONAL/Family/tree.txt"
+expect_exit 5 "importing again" "$RUN" import "$I" --target "$N" --apply
+check "copies nothing twice" grep -q "^0 copied" "$OUT"
+check "a newer edit is not overwritten" test "$(cat "$N/300_PERSONAL/Family/tree.txt")" = "edited on the Mac"
+check "no half files" test -z "$(find "$N" -name '*.bdos-part' -o -name '*.unfinished')"
+
+echo "Import: interrupted, then repeated"
+N="$SANDBOX/newmac2"; "$RUN" --target "$N" > /dev/null 2>&1
+mkdir -p "$SANDBOX/kill"
+{ echo '#!/bin/bash'; echo "echo x >> '$SANDBOX/kill/n'"; echo "if [ \"\$(wc -l < '$SANDBOX/kill/n')\" -eq 5 ]; then : > \"\${@: -1}\"; kill -9 \$PPID; exit 1; fi"; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/kill/cp"
+chmod +x "$SANDBOX/kill/cp"
+(PATH="$SANDBOX/kill:$PATH" "$RUN" import "$I" --target "$N" --apply) > "$OUT" 2>&1
+check "it really stopped halfway" test -n "$(find "$N" -name '*.unfinished')" -a -n "$(find "$N" -name '*.bdos-part')"
+expect_exit 5 "running it again finishes" "$RUN" import "$I" --target "$N" --apply
+check "nothing failed" grep -q "0 failed, 0 checksum mismatch" "$OUT"
+check "no half file left" test -z "$(find "$N" -name '*.bdos-part')"
+
+echo "Import: damaged copies and unreadable files are noticed"
+N="$SANDBOX/newmac3"; "$RUN" --target "$N" > /dev/null 2>&1
+mkdir -p "$SANDBOX/bad"
+{ echo '#!/bin/bash'; echo "$(command -v cp) \"\$@\""; echo 'case "$2" in *app.ts) echo damaged > "$3" ;; esac'; } > "$SANDBOX/bad/cp"
+chmod +x "$SANDBOX/bad/cp"
+(PATH="$SANDBOX/bad:$PATH" "$RUN" import "$I" --target "$N" --apply) > "$OUT" 2>&1
+check "a damaged copy is an error" test "$?" -eq 6 -a -n "$(grep "1 checksum mismatch" "$OUT")"
+if [ "$(id -u)" -ne 0 ]; then
+  chmod 000 "$I/600_FINANCE/03_INVOICES/2025"
+  N="$SANDBOX/newmac4"; "$RUN" --target "$N" > /dev/null 2>&1
+  expect_exit 6 "an unreadable folder is an error" "$RUN" import "$I" --target "$N" --apply
+  check "and named" grep -q "03_INVOICES/2025" "$OUT"
+  check "and in the manifest" grep -rq "not imported (unreadable).*03_INVOICES/2025" "$N/000_SYSTEM/030_CHANGELOG"
+  chmod 755 "$I/600_FINANCE/03_INVOICES/2025"
+fi
+
+echo "Import: read-only source, name case, metadata"
+Q="$SANDBOX/rodrive"; N="$SANDBOX/newmac6"; mkdir -p "$Q/750_VAULT/05_PLAYBOOKS" "$Q/000_SYSTEM/04_SOPS" "$Q/800_INBOX"
+echo one > "$Q/000_SYSTEM/04_SOPS/Plan.md"; echo two > "$Q/750_VAULT/05_PLAYBOOKS/plan.md"
+echo tagged > "$Q/800_INBOX/tagged.pdf"; echo run > "$Q/800_INBOX/run.sh"; chmod 750 "$Q/800_INBOX/run.sh"
+printf x > "$Q/800_INBOX/tab$(printf '\t')name"
+if [ "$(uname)" = "Darwin" ]; then
+  xattr -w com.example.note hello "$Q/800_INBOX/tagged.pdf"
+  xattr -wx com.apple.ResourceFork 00010203 "$Q/800_INBOX/tagged.pdf"
+fi
+chmod -R a-w "$Q"; find "$Q" -exec ls -ldn {} + > "$SANDBOX/ro1"
+"$RUN" --target "$N" > /dev/null 2>&1
+expect_exit 6 "read-only source with one impossible name" "$RUN" import "$Q" --target "$N" --apply
+check "that name is in the manifest" grep -rq "not imported (name).*tab?name" "$N/000_SYSTEM/030_CHANGELOG"
+find "$Q" -exec ls -ldn {} + > "$SANDBOX/ro2"
+check "source: names, sizes, dates and permissions unchanged" cmp -s "$SANDBOX/ro1" "$SANDBOX/ro2"
+check "names that differ only in case: both kept" test "$(find "$N" -iname plan.md -exec cat {} + | sort | tr '\n' ' ')" = "one two "
+check "permissions kept" test "$(ls -l "$N/800_INBOX/run.sh" | cut -c 1-10)" = "-r-xr-x---"
+if [ "$(uname)" = "Darwin" ]; then
+  check "extended attribute kept" test "$(xattr -p com.example.note "$N/800_INBOX/tagged.pdf")" = "hello"
+  check "resource fork kept" test -n "$(xattr -px com.apple.ResourceFork "$N/800_INBOX/tagged.pdf")"
+fi
+echo half > "$N/800_INBOX/half"; mv "$N/800_INBOX/tagged.pdf" "$N/800_INBOX/tagged.pdf.bdos-part"
+"$RUN" import "$Q" --target "$N" --apply > "$OUT" 2>&1
+check "a left-over read-only part is replaced" test -f "$N/800_INBOX/tagged.pdf" -a ! -e "$N/800_INBOX/tagged.pdf.bdos-part"
+chmod -R u+w "$Q"
+
+echo "Import: full disk and disconnected drive"
+N="$SANDBOX/newmac7"; "$RUN" --target "$N" > /dev/null 2>&1; snapshot "$N" > "$SANDBOX/f1"
+mkdir -p "$SANDBOX/full" "$SANDBOX/enospc" "$SANDBOX/unplug"
+{ echo '#!/bin/bash'; echo 'echo "Filesystem 1024-blocks Used Available Capacity Mounted"; echo "/dev/x 100 100 0 100% /"'; } > "$SANDBOX/full/df"
+{ echo '#!/bin/bash'; echo 'echo half > "$3"; exit 1'; } > "$SANDBOX/enospc/cp"
+{ echo '#!/bin/bash'; echo "echo x >> '$SANDBOX/unplug/n'"; echo "if [ \"\$(wc -l < '$SANDBOX/unplug/n')\" -eq 4 ]; then mv '$I' '$I.gone'; exit 1; fi"; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/unplug/cp"
+chmod +x "$SANDBOX/full/df" "$SANDBOX/enospc/cp" "$SANDBOX/unplug/cp"
+(PATH="$SANDBOX/full:$PATH" "$RUN" import "$I" --target "$N" --apply) > "$OUT" 2>&1
+check "too little space: refused" test "$?" -eq 1 -a -n "$(grep "not enough free space" "$OUT")"
+snapshot "$N" > "$SANDBOX/f2"; check "before copying anything" cmp -s "$SANDBOX/f1" "$SANDBOX/f2"
+(PATH="$SANDBOX/enospc:$PATH" "$RUN" import "$I" --target "$N" --apply) > "$OUT" 2>&1
+check "disk fills up while copying: an error" test "$?" -eq 6
+check "no half files" test -z "$(find "$N" -name '*.bdos-part')"
+(PATH="$SANDBOX/unplug:$PATH" "$RUN" import "$I" --target "$N" --apply) > "$OUT" 2>&1
+check "drive disconnected: stops at once" test "$?" -eq 6 -a "$(grep -c "FAILED" "$OUT")" -eq 1 -a -n "$(grep "disconnected" "$OUT")"
+mv "$I.gone" "$I"
+expect_exit 5 "reconnected: finishes" "$RUN" import "$I" --target "$N" --apply
+check "with everything in place" grep -q "0 failed, 0 checksum mismatch" "$OUT"
+
+echo "Import: Git repositories and refusals"
+if command -v git > /dev/null 2>&1; then
+  G="$SANDBOX/gitdrive"; N="$SANDBOX/newmac5"; R="$G/200_PROJECTS/210_REPO"; mkdir -p "$R"
+  commit() { git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@example.com commit -qm x; }
+  git -C "$R" init -q; echo a > "$R/a"; commit "$R"; git -C "$R" branch feature; git -C "$R" pack-refs --all
+  echo stashed > "$R/a"; git -C "$R" -c user.name=t -c user.email=t@example.com stash -q
+  echo uncommitted >> "$R/a"; echo new > "$R/untracked"
+  gitstate() { git -C "$1" log --all --format=%H; git -C "$1" branch; git -C "$1" stash list; git -C "$1" status --porcelain; git -C "$1" diff; }
+  gitstate "$R" > "$SANDBOX/g1"
+  "$RUN" --target "$N" > /dev/null 2>&1
+  expect_exit 0 "a repository" "$RUN" import "$G" --target "$N" --apply
+  gitstate "$N/200_PROJECTS/210_REPO" > "$SANDBOX/g2" 2>&1
+  check "history, branches, stash and uncommitted work kept" cmp -s "$SANDBOX/g1" "$SANDBOX/g2"
+  check "git fsck finds nothing wrong" git -C "$N/200_PROJECTS/210_REPO" fsck --strict
+  expect_exit 0 "again, unchanged" "$RUN" import "$G" --target "$N" --apply
+  echo b > "$N/200_PROJECTS/210_REPO/b"; commit "$N/200_PROJECTS/210_REPO"
+  expect_exit 5 "newer commits on the Mac: left alone" "$RUN" import "$G" --target "$N" --apply
+  check "still intact" test -z "$(git -C "$N/200_PROJECTS/210_REPO" status --porcelain 2>&1)"
+fi
+expect_exit 1 "source inside the target" "$RUN" import "$N/200_PROJECTS" --target "$N"
+expect_exit 1 "target inside the source" "$RUN" import "$SANDBOX" --target "$N"
+expect_exit 1 "missing source" "$RUN" import "$SANDBOX/nope" --target "$N"
+expect_exit 2 "import without a source" "$RUN" import
 
 echo ""
 echo "Passed: $PASS   Failed: $FAIL"
