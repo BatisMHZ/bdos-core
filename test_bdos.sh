@@ -806,6 +806,64 @@ expect_exit 1 "a Brewfile that is not there" "$RUN" setup --target "$E" --brewfi
 expect_exit 0 "before BDOS is installed" "$RUN" setup --target "$SANDBOX/notyet"
 check "creates nothing" test ! -e "$SANDBOX/notyet"
 
+echo "Inbox suggestions"
+Q="$SANDBOX/inboxtree"; "$TR" --target "$Q" > /dev/null 2>&1; "$TR" new-project "Garden Plan" --target "$Q" --no-projects > /dev/null 2>&1; IN="$Q/800_INBOX"
+echo r > "$IN/2025-03-01_Rechnung_Telekom.pdf"; echo p > "$IN/Gehaltsabrechnung 20241130.pdf"; echo s > "$IN/Steuererklärung.pdf"; touch -t 202302010000 "$IN/Steuererklärung.pdf"
+echo g > "$IN/garden-plan sketch.png"; echo f > "$IN/Nice.otf"; echo u > "$IN/scan0001.pdf"; echo l > "$IN/letter.pdf"; echo m > "$IN/mixed.pdf"
+echo t > "$IN/Rechnung garden plan 2026.pdf"; mkdir "$IN/FROM_DRIVE" "$IN/Bordkarten"; ln -s "$OUTSIDE" "$IN/Rechnung_link"; echo b > "$IN/Bordkarte.pdf"; touch "$IN/.DS_Store"
+mkdir "$SANDBOX/spot"; { echo '#!/bin/bash'; echo "case \"\$3\" in *krankenkasse*) echo '$IN/letter.pdf'; echo '$IN/mixed.pdf' ;; *mietvertrag*) echo '$IN/mixed.pdf' ;; esac"; } > "$SANDBOX/spot/mdfind"; chmod +x "$SANDBOX/spot/mdfind"
+inbox() { PATH="$SANDBOX/spot:$PATH" "$TR" inbox --target "$Q" "$@"; }
+snapshot "$Q" > "$SANDBOX/q1"; expect_exit 0 "suggest" inbox --plain; snapshot "$Q" > "$SANDBOX/q2"
+check "suggesting moves nothing" cmp -s "$SANDBOX/q1" "$SANDBOX/q2"
+says() { check "$1" grep -qF -- "$2" "$OUT"; }
+says "invoice, year from the name" "2025-03-01_Rechnung_Telekom.pdf  ->  600_FINANCE/620_INVOICES/2025"
+says "payslip, year from a compact date" "Gehaltsabrechnung 20241130.pdf  ->  600_FINANCE/640_STATEMENTS/2024"
+says "umlaut, year from the file" "Steuererklärung.pdf  ->  600_FINANCE/650_TAX/2023"
+says "project by name" "garden-plan sketch.png  ->  200_PROJECTS/201_GARDEN_PLAN"
+says "money before project" "Rechnung garden plan 2026.pdf  ->  600_FINANCE/620_INVOICES/2026"
+says "a font" "Nice.otf  ->  400_ASSETS/430_FONTS"
+says "by its text" "letter.pdf  ->  300_PERSONAL/320_HEALTH  (text: krankenkasse)"
+says "text that fits two places is unsure" "mixed.pdf  ->  ?"
+says "unknown is unsure" "scan0001.pdf  ->  ?"
+says "an import folder is left to you" "FROM_DRIVE  ->  ?"
+says "a link is left to you" "Rechnung_link  ->  ?"
+# Asked in this order: 2025.., Bordkarte.pdf, Bordkarten, FROM_DRIVE, Gehalts.., Nice.otf, then stop
+printf 'y\n\n\n\n800_INBOX\n/etc\n../x\nnope\n600_FINANCE/650_TAX/\nq\n' > "$SANDBOX/answers"
+inbox --apply < "$SANDBOX/answers" > "$OUT" 2>&1; check "answering" test "$?" -eq 0
+check "yes moves it" test "$(cat "$Q/600_FINANCE/620_INVOICES/2025/2025-03-01_Rechnung_Telekom.pdf" 2>/dev/null)" = "r" -a ! -e "$IN/2025-03-01_Rechnung_Telekom.pdf"
+check "Enter leaves it" test -f "$IN/Bordkarte.pdf"
+check "after four wrong folders, the typed one is used" test "$(find "$Q/600_FINANCE/650_TAX" -maxdepth 1 -type f | wc -l)" -eq 1
+check "q stops" test -f "$IN/scan0001.pdf" -a -f "$IN/letter.pdf"
+check "moves are logged" grep -rq "Moved: 800_INBOX/2025-03-01_Rechnung" "$Q/000_SYSTEM/030_CHANGELOG"
+inbox --apply < /dev/null > "$OUT" 2>&1; check "without answers nothing moves" test "$?" -eq 0 -a -n "$(grep "0 moved" "$OUT")"
+rm -rf "${IN:?}"/*; echo new > "$IN/Rechnung 2025.pdf"; echo old > "$Q/600_FINANCE/620_INVOICES/2025/Rechnung 2025.pdf"
+echo y | inbox --apply > "$OUT" 2>&1; check "never replaces a file" test "$(cat "$Q/600_FINANCE/620_INVOICES/2025/Rechnung 2025.pdf")" = "old" -a -f "$IN/Rechnung 2025.pdf"
+rm "$IN/Rechnung 2025.pdf"; echo x > "$IN/Telekom brief.pdf"; echo x > "$IN/evil.pdf"; echo x > "$IN/Quittung 2025.pdf"
+printf '# mine\nTelekom, vodafone | 300_PERSONAL/330_HOME\nevil|../../outside\nevil|/etc\nquittung|900_ARCHIVE\n' > "$Q/000_SYSTEM/010_RULES/INBOX_RULES.txt"
+expect_exit 0 "with rules of your own" inbox --plain
+says "your rule works" "Telekom brief.pdf  ->  300_PERSONAL/330_HOME"
+says "a rule that leads outside is ignored" "evil.pdf  ->  ?"
+says "yours come before the built-in ones" "Quittung 2025.pdf  ->  900_ARCHIVE"
+rm -rf "$Q/300_PERSONAL/330_HOME"; ln -s "$OUTSIDE" "$Q/300_PERSONAL/330_HOME"; printf '\n\ny\n' | inbox --apply > "$OUT" 2>&1
+check "a linked destination is refused" test -f "$IN/Telekom brief.pdf" -a "$(ls "$OUTSIDE")" = "keep.md"
+rm -rf "${IN:?}"/*; expect_exit 0 "an empty inbox" inbox --plain; says "says so" "inbox is empty"
+
+echo "Status overview"
+V2="$SANDBOX/overview"; "$TR" --target "$V2" > /dev/null 2>&1; "$TR" new-project Shop --template software --target "$V2" --no-projects > /dev/null 2>&1; "$TR" new-project Plain --target "$V2" --no-projects > /dev/null 2>&1
+printf '## Now\n- [ ] one\n- [x] done\n  - [ ] two\n- [ ]\n' > "$V2/200_PROJECTS/201_SHOP/TASKS.md"
+mkdir "$SANDBOX/tm" "$SANDBOX/FSM-TEST"; tm() { { echo '#!/bin/bash'; echo "$1"; } > "$SANDBOX/tm/tmutil"; chmod +x "$SANDBOX/tm/tmutil"; }
+over() { PATH="$SANDBOX/tm:$PATH" BDOS_DRIVE="$SANDBOX/FSM-TEST" "$TR" status --target "$V2" --plain; }
+tm "echo /Volumes/.timemachine/x/$(date +%Y-%m-%d)-101500.backup/$(date +%Y-%m-%d)-101500.backup"
+snapshot "$V2" > "$SANDBOX/v1"; expect_exit 0 "overview" over; snapshot "$V2" > "$SANDBOX/v2"; check "changes nothing" cmp -s "$SANDBOX/v1" "$SANDBOX/v2"
+says "backup of today" "Backup     last one on $(date +%Y-%m-%d)"
+says "drive" "FSM-TEST is connected"
+says "agent rules" "Rules      up to date"
+says "open tasks and handover" "2 open task(s), handover $(date +%Y-%m-%d)"
+check "a bare project is not listed" test -z "$(grep "202_PLAIN" "$OUT")"
+tm 'echo /x/2020-02-28-101500.backup'; expect_exit 0 "an old backup" over; says "is pointed out" "days ago. Run: tmutil startbackup"
+tm 'if [ "$1" = destinationinfo ]; then echo "Name : B"; else exit 1; fi'; expect_exit 0 "macOS does not tell" over; says "said honestly" "not readable from here"
+rm "$V2/AGENTS.md"; expect_exit 0 "rules missing" over; says "with the command that fixes it" "Run: ./bdos.sh update-docs"
+
 echo ""
 echo "Passed: $PASS   Failed: $FAIL"
 if [ "$FAIL" -gt 0 ]; then exit 1; fi

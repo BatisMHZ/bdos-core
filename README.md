@@ -109,7 +109,9 @@ The same rules are written into `README.md` at the BDOS root on install, and the
 | | `./bdos.sh` | Build the tree, or repair it |
 | | `./bdos.sh import <folder>` | Show how a drive or old BDOS would be copied in (`--list` for every file) |
 | | `./bdos.sh import <folder> --apply` | Copy it and compare checksums |
-| **Every day** | `./bdos.sh status` | Inbox, projects and structure at a glance |
+| **Every day** | `./bdos.sh status` | Everything at a glance: inbox, projects, rules, backup, drive, space |
+| | `./bdos.sh inbox` | Suggest a home for every file in the inbox |
+| | `./bdos.sh inbox --apply` | Ask about each one, and move what you approve |
 | | `./bdos.sh new-project "Name"` | Add a project with the next free number |
 | | `./bdos.sh new-project "Name" --template software` | The same, with tasks, decisions and an AI handover |
 | | `./bdos.sh template 201_NAME software` | Add those files to a project you already have |
@@ -142,6 +144,19 @@ Add `--target /Volumes/FSM-BDOS` to work on the external drive, and `--dry-run` 
 
 > [!TIP]
 > Tested on Linux with 10,000 files in 500 folders, 100 name clashes and one 5 GB file: 91 seconds after a forced stop, 51 seconds when repeated. A Mac with an external drive will differ. Try it yourself with `./test_large.sh`.
+
+## Inbox
+
+`./bdos.sh inbox` suggests where each file belongs and moves nothing. It looks at the name first (`Rechnung`, `payslip`, the name of a project), then at the text inside, which Spotlight has already read, PDFs included. If the text fits several places, or nothing fits, it says so instead of guessing.
+
+With `--apply` it asks about each file: `y` moves it, Enter leaves it, `q` stops, or type another folder. A file never replaces another one, and every move is written to `000_SYSTEM/030_CHANGELOG`.
+
+Teach it your own words in `000_SYSTEM/010_RULES/INBOX_RULES.txt`. Your lines come before the built-in ones, and `@YEAR` becomes the year of the file:
+
+```text
+telekom,vodafone|300_PERSONAL/330_HOME
+stadtwerke|600_FINANCE/620_INVOICES/@YEAR
+```
 
 ## Project templates
 

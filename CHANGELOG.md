@@ -4,6 +4,8 @@
 
 - New command `setup`: checks encryption, backup, free space, Git, Homebrew, apps and agent rules, and says how to fix what is missing. `--apply` installs the apps in your Brewfile; it changes no settings.
 - Project templates `basic`, `software`, `content` and `business`, for new projects (`new-project --template`) and existing ones (`template`). Your own templates work too.
+- `status` shows everything at a glance: also agent rules, last backup, external drive, free space, and open tasks and handovers per project. Each point that needs attention names the command for it.
+- New command `inbox`: suggests a home for every file by its name and its text, in German and English. With `--apply` it asks one by one and moves what you approve. Your own rules go in `INBOX_RULES.txt`.
 - Handovers between AI tools: `HANDOVER.md`, `TASKS.md` and `DECISIONS.md`, with rules for agents to read and update them.
 
 ## 2.1.0 - 2026-12-24

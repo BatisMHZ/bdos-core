@@ -28,3 +28,14 @@ jobs:
         run: /bin/bash test_large.sh 200
       - name: Setup check on this machine
         run: /bin/bash bdos.sh setup --target "$RUNNER_TEMP/BDOS"
+      - name: Inbox with the real Spotlight (information only)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          mdutil -s / || true
+          /bin/bash bdos.sh --target "$HOME/Documents/BDOSTEST" --no-projects > /dev/null
+          echo "Schreiben Ihrer Krankenkasse vom Montag" > "$HOME/Documents/BDOSTEST/800_INBOX/brief.txt"
+          mdimport "$HOME/Documents/BDOSTEST/800_INBOX/brief.txt" || true
+          sleep 15
+          /bin/bash bdos.sh inbox --target "$HOME/Documents/BDOSTEST"
+          /bin/bash bdos.sh status --target "$HOME/Documents/BDOSTEST"

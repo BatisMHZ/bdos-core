@@ -188,10 +188,11 @@ paint() { # sets PAINTED to the decorated form of one plain line
       word="${line%%:*}"; rest="${line#*:}"; rest="${rest#"${rest%%[! ]*}"}"
       case "$rest" in "$HOME"/*) rest="~${rest#"$HOME"}" ;; esac
       PAINTED="${DIM}${word}  ${rest}${RST}" ;;
-    "  Inbox "*|"  Projects "*|"  Structure "*)
+    "  Inbox "*|"  Projects "*|"  Structure "*|"  Rules "*|"  Backup "*|"  Drive "*|"  Space "*)
       word="${line#  }"; rest="${word#* }"; word="${word%% *}"; rest="${rest#"${rest%%[! ]*}"}"
       case "$rest" in
-        *"time to sort"*|*missing*|*"old v1"*) PAINTED="  ${YELLOW}!${RST} " ;;
+        "0 missing, 0 out"*) PAINTED="  ${GREEN}✓${RST} " ;;
+        *"Run: "*|*"time to sort"*|*missing*|*"old v1"*) PAINTED="  ${YELLOW}!${RST} " ;;
         *) PAINTED="  ${GREEN}✓${RST} " ;;
       esac
       PAINTED="$PAINTED${BOLD}$(printf '%-11s' "$word")${RST}$rest" ;;
@@ -250,6 +251,8 @@ LIST_FILES=0
 TEMPLATE=""
 TEMPLATE_PROJECT=""
 BREWFILE=""
+SUGGESTION=""
+BECAUSE=""
 DRY_RUN=0
 APPLY=0
 WITH_DOCS=1
@@ -280,7 +283,9 @@ Start
                           copy is checked against its original.
 
 Every day
-  status                  Inbox, projects and structure at a glance.
+  status                  Everything at a glance: inbox, projects, rules, backup, space.
+  inbox                   Suggest a home for every file in the inbox.
+                          With --apply: ask about each one, and move what you approve.
   new-project "Name"      Create the next numbered project folder.
                           With --template basic, software, content or business: with
                           tasks, decisions and a handover for the next AI tool.
@@ -298,7 +303,7 @@ Care
 
 Options
   --target <path>         BDOS root. Default: ~/BDOS. Drive: /Volumes/FSM-BDOS
-  --apply                 setup, import, upgrade: actually do it.
+  --apply                 setup, inbox, import, upgrade: actually do it.
   --brewfile <file>       setup: the list of apps. Default: Brewfile next to this script.
   --dry-run               install, new-project, archive, update-docs: only show.
   --list                  import: show every file instead of a summary.
@@ -335,7 +340,7 @@ while [ "$#" -gt 0 ]; do
     --force)         FORCE=1; shift ;;
     --version)       echo "$BDOS_VERSION"; exit 0 ;;
     --help|-h|help)  usage; exit 0 ;;
-    install|verify|status|save-projects|update-docs|upgrade|setup)
+    install|verify|status|save-projects|update-docs|upgrade|setup|inbox)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       COMMAND="$1"; shift ;;
     new-project)
@@ -360,8 +365,8 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$COMMAND" ] || COMMAND="install"
 
-if [ "$APPLY" -eq 1 ] && [ "$COMMAND" != "upgrade" ] && [ "$COMMAND" != "import" ] && [ "$COMMAND" != "setup" ]; then
-  warn "ERROR: --apply only goes with setup, import and upgrade."
+if [ "$APPLY" -eq 1 ] && [ "$COMMAND" != "upgrade" ] && [ "$COMMAND" != "import" ] && [ "$COMMAND" != "setup" ] && [ "$COMMAND" != "inbox" ]; then
+  warn "ERROR: --apply only goes with setup, inbox, import and upgrade."
   exit 2
 fi
 if [ "$DRY_RUN" -eq 1 ] && [ "$APPLY" -eq 1 ]; then
@@ -898,7 +903,8 @@ Exception: a repeatable workflow, inside a project or `530_WORKFLOWS`, may numbe
 
 ```text
 ./bdos.sh                      create whatever is missing
-./bdos.sh status               inbox, projects and structure at a glance
+./bdos.sh status               everything at a glance
+./bdos.sh inbox                suggest a home for every file in the inbox (--apply: ask and move)
 ./bdos.sh verify               report missing and out-of-place folders
 ./bdos.sh new-project "Name"   add the next numbered project (--template software ...)
 ./bdos.sh archive <folder>     move something to 900_ARCHIVE
@@ -1271,7 +1277,7 @@ run_status() {
     if [ "$items" -eq 0 ]; then
       log "  Inbox      empty"
     elif [ "$old" -gt 0 ]; then
-      log "  Inbox      $items item(s), $old older than a week: time to sort"
+      log "  Inbox      $items item(s), $old older than a week: time to sort. Run: ./$SCRIPT_NAME inbox"
     else
       log "  Inbox      $items item(s), none older than a week"
     fi
@@ -1287,8 +1293,74 @@ run_status() {
   if [ "$MISSING_COUNT" -eq 0 ] && [ "$STRAY_COUNT" -eq 0 ]; then
     log "  Structure  complete and clean"
   else
-    log "  Structure  $MISSING_COUNT missing, $STRAY_COUNT out of place. Details: ./$SCRIPT_NAME verify --target \"$TARGET\""
+    log "  Structure  $MISSING_COUNT missing, $STRAY_COUNT out of place. Run: ./$SCRIPT_NAME verify"
   fi
+  status_rules
+  status_backup
+  status_space
+  status_projects
+}
+
+status_rules() {
+  if [ ! -f "$TARGET/AGENTS.md" ] || [ -n "$(outdated_docs)" ]; then
+    log "  Rules      for AI agents are not up to date. Run: ./$SCRIPT_NAME update-docs"
+  elif ! claude_md_ok; then
+    log "  Rules      CLAUDE.md does not load them. Run: ./$SCRIPT_NAME verify"
+  else
+    log "  Rules      up to date"
+  fi
+}
+
+status_backup() {
+  local answer day age drive="${BDOS_DRIVE:-/Volumes/FSM-BDOS}"
+  if command -v tmutil > /dev/null 2>&1; then
+    # The path ends in the date, 2026-12-24-101500; macOS may refuse to tell.
+    answer="$(tmutil latestbackup 2>/dev/null || true)"
+    day="$(printf '%s' "$answer" | sed -n 's/.*\(20[0-9][0-9]-[01][0-9]-[0-3][0-9]\)-[0-9]\{6\}.*/\1/p' | tail -n 1)"
+    if [ -n "$day" ]; then
+      age="$(days_since "$day")"
+      if [ "$age" -gt 7 ]; then log "  Backup     last one on $day, $age days ago. Run: tmutil startbackup"; else log "  Backup     last one on $day"; fi
+    else
+      case "$(tmutil destinationinfo 2>/dev/null || true)" in
+        *"Name"*) log "  Backup     Time Machine has a disk; the date of the last backup is not readable from here" ;;
+        *) log "  Backup     no Time Machine disk. Run: ./$SCRIPT_NAME setup" ;;
+      esac
+    fi
+  fi
+  if [ -d /Volumes ] || [ -n "${BDOS_DRIVE:-}" ]; then
+    if [ -d "$drive" ]; then log "  Drive      ${drive##*/} is connected"; else log "  Drive      ${drive##*/} is not connected"; fi
+  fi
+}
+
+days_since() { # days_since YYYY-MM-DD, counted in awk because date differs per system
+  awk -v a="$1" -v b="$(date +%Y-%m-%d)" 'function n(d,  p, y, m) { split(d, p, "-"); y = p[1]; m = p[2] + 0
+      if (m < 3) { y--; m += 12 } return 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + p[3] }
+    BEGIN { print n(b) - n(a) }'
+}
+
+status_space() {
+  local free
+  free="$(df -Pk "$TARGET" | awk 'NR == 2 { print int($4 / 1048576) }')"
+  if [ "$free" -lt 20 ]; then log "  Space      only $free GB free. Run: ./$SCRIPT_NAME setup"; else log "  Space      $free GB free"; fi
+}
+
+status_projects() { # open tasks and handovers, only for projects that keep them
+  local p dir open day line any=0
+  while IFS= read -r p; do
+    dir="$TARGET/$PROJECTS_ZONE/$p"
+    if [ -z "$p" ] || [ -L "$dir" ] || { [ ! -f "$dir/TASKS.md" ] && [ ! -f "$dir/HANDOVER.md" ]; }; then continue; fi
+    if [ "$any" -eq 0 ]; then log ""; log "Projects"; any=1; fi
+    line=""
+    if [ -f "$dir/TASKS.md" ]; then
+      open="$(grep -cE '^[[:space:]]*[-*] \[ \] *[^[:space:]]' "$dir/TASKS.md" || true)"
+      line="$open open task(s)"
+    fi
+    if [ -f "$dir/HANDOVER.md" ]; then
+      day="$(sed -n 's/.*Last updated:[^0-9]*\(20[0-9][0-9]-[01][0-9]-[0-3][0-9]\).*/\1/p' "$dir/HANDOVER.md" | head -n 1)"
+      line="${line:+$line, }handover ${day:-without a date}"
+    fi
+    log "$(printf '  %-26s %s' "$p" "$line")"
+  done <<< "$(existing_project_folders)"
 }
 
 # ---------------------------------------------------------------------------
@@ -1930,6 +2002,208 @@ run_template() {
 }
 
 # ---------------------------------------------------------------------------
+# inbox
+# ---------------------------------------------------------------------------
+# WORDS|DESTINATION, first match wins. Words are compared in lower case with
+# _ - and . read as spaces; no umlauts, because macOS stores them in two ways
+# (steuererkl finds Steuererklaerung in both). @YEAR is the year in the file
+# name, or else of the file. Your own lines go in $INBOX_RULES_FILE and come first.
+INBOX_RULES_FILE="000_SYSTEM/010_RULES/INBOX_RULES.txt"
+read -r -d '' INBOX_RULES <<'EOF' || true
+steuerbescheid,steuererkl,lohnsteuerbescheinigung,finanzamt,tax return,tax assessment|600_FINANCE/650_TAX/@YEAR
+gehaltsabrechnung,lohnabrechnung,entgeltabrechnung,verdienstabrechnung,payslip,kontoauszug,bank statement,account statement|600_FINANCE/640_STATEMENTS/@YEAR
+rechnung,invoice,faktura|600_FINANCE/620_INVOICES/@YEAR
+quittung,kassenbon,kassenbeleg,receipt|600_FINANCE/630_RECEIPTS/@YEAR
+reisepass,personalausweis,aufenthaltstitel,meldebescheinigung,geburtsurkunde,passport,birth certificate|300_PERSONAL/310_ID_AND_LEGAL
+krankenkasse,krankenversicherung,arztbrief,befund,impfpass,health insurance,medical report|300_PERSONAL/320_HEALTH
+mietvertrag,nebenkostenabrechnung,hausverwaltung,rental agreement|300_PERSONAL/330_HOME
+fahrzeugschein,fahrzeugbrief,zulassungsbescheinigung,kfz versicherung,hauptuntersuchung,car insurance|300_PERSONAL/340_VEHICLE
+zeugnis,zertifikat,diplom,certificate of completion|300_PERSONAL/350_EDUCATION
+bordkarte,boarding pass,flugticket,hotelbuchung,buchungsbest,booking confirmation|300_PERSONAL/360_TRAVEL
+EOF
+
+inbox_all_rules() { # own rules first; comments, blank lines and bad lines dropped
+  local words dest
+  {
+    if [ -f "$TARGET/$INBOX_RULES_FILE" ] && ! path_has_link "$INBOX_RULES_FILE"; then
+      tr -d '\r' < "$TARGET/$INBOX_RULES_FILE" | sed -e 's/#.*$//'
+      echo ""
+    fi
+    printf '%s\n' "$INBOX_RULES"
+  } | while IFS='|' read -r words dest; do
+    dest="$(printf '%s' "$dest" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    if [ -n "$words" ] && inbox_dest_ok "$dest"; then printf '%s|%s\n' "$(plain_words "$words")" "$dest"; fi
+  done
+}
+
+plain_words() { printf '%s' "$1" | tr '[:upper:]_.-' '[:lower:]   ' | tr -s ' '; }
+
+inbox_dest_ok() { # a place inside a zone, but not the inbox itself
+  case "/$1/" in *//*|*/../*|*/./*) return 1 ;; esac
+  if [ "${1%%/*}" = "800_INBOX" ]; then return 1; fi
+  in_csv "${1%%/*}" "$(zone_names | tr '\n' ',')"
+}
+
+inbox_year() { # inbox_year <name> : from the name, or else the file's own date
+  local y
+  y="$(printf '%s' "$1" | sed -n 's/^\(.*[^0-9]\)\{0,1\}\(20[0-9][0-9]\)\([^0-9].*\)\{0,1\}$/\2/p')"
+  if [ -z "$y" ]; then y="$(printf '%s' "$1" | sed -n 's/^\(.*[^0-9]\)\{0,1\}\(20[0-9][0-9]\)[01][0-9][0-3][0-9]\([^0-9].*\)\{0,1\}$/\2/p')"; fi
+  if [ -z "$y" ]; then
+    if stat --version > /dev/null 2>&1; then y="$(date -r "$TARGET/800_INBOX/$1" +%Y)"; else y="$(stat -f %Sm -t %Y "$TARGET/800_INBOX/$1")"; fi
+  fi
+  printf '%s' "$y"
+}
+
+# Which documents contain the words? Spotlight has already read them, PDFs
+# included. Writes "name TAB destination TAB word" lines.
+inbox_read_texts() {
+  local words dest w found
+  local -a list
+  if ! command -v mdfind > /dev/null 2>&1; then return 0; fi
+  while IFS='|' read -r words dest; do
+    IFS=',' read -ra list <<< "$words"
+    for w in "${list[@]}"; do
+      w="${w# }"; w="${w% }"
+      case "$w" in ""|*[!a-z0-9\ ]*) continue ;; esac
+      while IFS= read -r found; do
+        found="${found#"$TARGET/800_INBOX/"}"
+        case "$found" in ""|*/*) continue ;; esac
+        printf '%s\t%s\t%s\n' "$found" "$dest" "$w"
+      done <<< "$(mdfind -onlyin "$TARGET/800_INBOX" "kMDItemTextContent == \"*$w*\"cd" 2>/dev/null || true)"
+    done
+  done < "$IMPORT_TMP/rules"
+}
+
+# Sets SUGGESTION (empty: unsure) and BECAUSE.
+inbox_suggest() {
+  local name="$1" plain words dest w p short places
+  local -a list
+  SUGGESTION=""; BECAUSE="no rule fits"
+  if [ -L "$TARGET/800_INBOX/$name" ]; then BECAUSE="a link"; return 0; fi
+  case "$name" in IMPORT_REVIEW|FROM_*) BECAUSE="from an import, look inside"; return 0 ;; esac
+  plain="$(plain_words "$name")"
+  while IFS='|' read -r words dest; do
+    IFS=',' read -ra list <<< "$words"
+    for w in "${list[@]}"; do
+      w="${w# }"; w="${w% }"
+      if [ -z "$w" ]; then continue; fi
+      case "$plain" in *"$w"*) SUGGESTION="$dest"; BECAUSE="name: $w"; break 2 ;; esac
+    done
+  done < "$IMPORT_TMP/rules"
+  if [ -z "$SUGGESTION" ]; then
+    while IFS= read -r p; do
+      short="$(plain_words "${p#*_}")"
+      if [ "${#short}" -lt 4 ]; then continue; fi
+      case " $plain " in *" $short "*) SUGGESTION="$PROJECTS_ZONE/$p"; BECAUSE="name of the project"; break ;; esac
+    done <<< "$(existing_project_folders)"
+  fi
+  if [ -z "$SUGGESTION" ] && [ -f "$TARGET/800_INBOX/$name" ]; then
+    case "$name" in
+      *.[tT][tT][fF]|*.[oO][tT][fF]|*.[wW][oO][fF][fF]|*.[wW][oO][fF][fF]2) SUGGESTION="400_ASSETS/430_FONTS"; BECAUSE="a font" ;;
+      *)
+        # Text says less than a name, so it has to point to one place only.
+        places="$(NAME_="$name" awk -F'\t' '$1 == ENVIRON["NAME_"] { print $2 }' "$IMPORT_TMP/texts" | sort -u)"
+        case "$(printf '%s\n' "$places" | count_lines)" in
+          0) ;;
+          1) SUGGESTION="$places"; BECAUSE="text: $(NAME_="$name" awk -F'\t' '$1 == ENVIRON["NAME_"] { print $3; exit }' "$IMPORT_TMP/texts")" ;;
+          *) BECAUSE="its text fits several places" ;;
+        esac ;;
+    esac
+  fi
+  case "$SUGGESTION" in *@YEAR*) SUGGESTION="${SUGGESTION//@YEAR/$(inbox_year "$name")}" ;; esac
+}
+
+inbox_move() { # inbox_move <name> <destination folder> ; never replaces anything
+  local from="$TARGET/800_INBOX/$1" to="$2/$1"
+  if path_has_link "$2"; then warn "  FAILED   $1: '$2' goes through a link"; return 1; fi
+  if [ -e "$TARGET/$to" ] || [ -L "$TARGET/$to" ]; then
+    if [ -f "$from" ] && cmp -s "$from" "$TARGET/$to"; then
+      log "  note     $1 is already there with the same content; the one in the inbox was left"
+    else
+      warn "  FAILED   $1: $2 already has something with this name"
+    fi
+    return 1
+  fi
+  if ! mkdir -p "$TARGET/$2" 2>/dev/null; then warn "  FAILED   $1: could not create $2"; return 1; fi
+  if [ -d "$from" ]; then
+    if ! mv "$from" "$TARGET/$to" 2>/dev/null; then warn "  FAILED   $1"; return 1; fi
+  # The second name is given first and the old one removed after that, so
+  # another file is never replaced and the file never has no name.
+  elif link "$from" "$TARGET/$to" 2>/dev/null; then
+    rm -f "$from"
+  else
+    warn "  FAILED   $1: could not be moved safely (locked, or a drive without hard links)"
+    return 1
+  fi
+  log "  moved    800_INBOX/$1  ->  $to"
+  printf 'Moved: 800_INBOX/%s -> %s\n' "$1" "$to" >> "$IMPORT_TMP/moved"
+}
+
+run_inbox() {
+  local name total=0 known=0 answer moved=0
+
+  log "BDOS v$BDOS_VERSION - inbox"
+  log "Target: $TARGET"
+  log ""
+  if has_v1_layout || [ ! -d "$TARGET/800_INBOX" ]; then
+    warn "ERROR: no v2 inbox in '$TARGET'. Run ./$SCRIPT_NAME verify."
+    exit 1
+  fi
+  IMPORT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/bdos_import.XXXXXX")"
+  trap on_exit EXIT
+  inbox_all_rules > "$IMPORT_TMP/rules"
+  : > "$IMPORT_TMP/moved"
+  (cd "$TARGET/800_INBOX" && find . -mindepth 1 -maxdepth 1 ! -name '.*' ! -name '*[[:cntrl:]]*' | sed 's|^\./||' | sort) > "$IMPORT_TMP/items"
+  if [ ! -s "$IMPORT_TMP/items" ]; then log "Done. The inbox is empty."; return 0; fi
+  inbox_read_texts > "$IMPORT_TMP/texts"
+
+  # The questions use standard input, so the list comes in on number 3.
+  while IFS= read -r name <&3; do
+    total=$((total + 1))
+    inbox_suggest "$name"
+    if [ -n "$SUGGESTION" ]; then
+      known=$((known + 1))
+      log "  $name  ->  $SUGGESTION  ($BECAUSE)"
+    else
+      log "  $name  ->  ?  ($BECAUSE)"
+    fi
+    if [ "$APPLY" -ne 1 ]; then continue; fi
+    while :; do
+      if [ -n "$SUGGESTION" ]; then printf '    Move it there? [y] yes  [Enter] leave it  [q] stop  or type another folder: '
+      else printf '    [Enter] leave it  [q] stop  or type a folder: '; fi
+      if ! IFS= read -r answer; then answer="q"; fi
+      if [ "$PRETTY" -ne 1 ] || [ ! -t 0 ]; then echo ""; fi
+      answer="${answer%/}"
+      case "$answer" in
+        "") break ;;
+        q|Q) break 2 ;;
+        y|Y|yes|j|J|ja)
+          if [ -z "$SUGGESTION" ]; then log "    There is no suggestion; type a folder."; continue; fi
+          if inbox_move "$name" "$SUGGESTION"; then moved=$((moved + 1)); fi
+          break ;;
+        *)
+          answer="${answer#"$TARGET/"}"
+          if inbox_dest_ok "$answer" && [ -d "$TARGET/$answer" ]; then
+            if inbox_move "$name" "$answer"; then moved=$((moved + 1)); fi
+            break
+          fi
+          log "    There is no folder '$answer' in BDOS. Example: 300_PERSONAL/330_HOME" ;;
+      esac
+    done
+  done 3< "$IMPORT_TMP/items"
+
+  log ""
+  if [ "$APPLY" -ne 1 ]; then
+    log "$total item(s), a suggestion for $known. Nothing was moved."
+    log "Decide one by one:  ./$SCRIPT_NAME inbox --apply"
+    log "Your own rules:     $INBOX_RULES_FILE, lines like  telekom,vodafone|300_PERSONAL/330_HOME"
+    return 0
+  fi
+  if [ "$moved" -gt 0 ]; then write_run_log "inbox" < "$IMPORT_TMP/moved"; fi
+  log "Done. $moved moved, the rest is still in the inbox."
+}
+
+# ---------------------------------------------------------------------------
 # import (copy from another drive or an older BDOS, v1 or v2)
 # ---------------------------------------------------------------------------
 IMPORT_REVIEW="800_INBOX/IMPORT_REVIEW"
@@ -2567,7 +2841,7 @@ import_drop_sidecars() { # leave out ._name where name itself exists
 
 case "$COMMAND" in
   install|new-project|template|archive|save-projects|update-docs) take_lock ;;
-  import|upgrade) if [ "$APPLY" -eq 1 ]; then take_lock; fi ;;
+  import|upgrade|inbox) if [ "$APPLY" -eq 1 ]; then take_lock; fi ;;
 esac
 case "$COMMAND" in
   setup)         run_setup ;;
@@ -2579,6 +2853,7 @@ case "$COMMAND" in
   new-project)   run_new_project; keep_list_copy ;;
   save-projects) run_save_projects; keep_list_copy ;;
   update-docs)   run_update_docs ;;
+  inbox)         run_inbox ;;
   import)        run_import ;;
   upgrade)       run_upgrade ;;
 esac
