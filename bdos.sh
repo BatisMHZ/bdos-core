@@ -371,27 +371,64 @@ done
 # ---------------------------------------------------------------------------
 # Safety guards
 # ---------------------------------------------------------------------------
-TARGET_UPPER="$(printf '%s' "$TARGET" | tr '[:lower:]' '[:upper:]')"
-case "$TARGET_UPPER" in
-  */DDOS*)
-    warn "SAFETY ABORT: target '$TARGET' touches the legacy DDOS tree."
-    exit 1
-    ;;
-esac
-case "$TARGET" in
-  */..|*/../*|*/.|*/./*)
-    warn "SAFETY ABORT: target '$TARGET' contains '.' or '..' segments. Give the plain path."
-    exit 1
-    ;;
-esac
-HOME_CLEAN="${HOME%/}"
-case "$TARGET" in
-  /|"$HOME_CLEAN"|/Users|/Volumes|/System|/System/*|/Library|/Library/*|/Applications|/Applications/*|/usr|/usr/*|/bin|/sbin|/etc|/var|/private|/tmp|/home|/root|"$HOME_CLEAN"/Library|"$HOME_CLEAN"/Library/*|"$HOME_CLEAN"/Desktop|"$HOME_CLEAN"/Documents|"$HOME_CLEAN"/Downloads)
-    warn "SAFETY ABORT: refusing to use '$TARGET' as a BDOS root."
-    warn "Use a dedicated folder such as ~/BDOS or /Volumes/<drive>."
-    exit 1
-    ;;
-esac
+guard_root() { # guard_root <path> : stops if this place may not be a BDOS root
+  local home
+  case "$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')" in
+    */DDOS*)
+      warn "SAFETY ABORT: target '$1' touches the legacy DDOS tree."
+      exit 1
+      ;;
+  esac
+  case "$1" in
+    */..|*/../*|*/.|*/./*)
+      warn "SAFETY ABORT: target '$1' contains '.' or '..' segments. Give the plain path."
+      exit 1
+      ;;
+  esac
+  for home in "${HOME%/}" "$(cd "$HOME" 2>/dev/null && pwd -P || true)"; do
+    case "$1" in
+      /|"$home"|/Users|/Volumes|/System|/System/*|/Library|/Library/*|/Applications|/Applications/*|/usr|/usr/*|/bin|/sbin|/etc|/var|/private|/private/etc|/private/var|/private/tmp|/tmp|/home|/root|"$home"/Library|"$home"/Library/*|"$home"/Desktop|"$home"/Documents|"$home"/Downloads)
+        warn "SAFETY ABORT: refusing to use '$1' as a BDOS root."
+        warn "Use a dedicated folder such as ~/BDOS or /Volumes/<drive>."
+        exit 1
+        ;;
+    esac
+  done
+}
+
+# Where a path really is, links in the folders above it resolved. The path
+# itself may not exist yet. Fails if a link on the way leads nowhere.
+real_place() {
+  local p="$1" rest=""
+  while [ ! -d "$p" ]; do
+    if [ -L "$p" ]; then return 1; fi
+    rest="/${p##*/}$rest"
+    p="${p%/*}"
+    if [ -z "$p" ]; then p="/"; fi
+  done
+  p="$(cd "$p" && pwd -P)" || return 1
+  printf '%s%s' "${p%/}" "$rest"
+}
+
+guard_root "$TARGET"
+if ! REAL_TARGET="$(real_place "$TARGET")"; then
+  warn "SAFETY ABORT: '$TARGET' goes through a link that leads nowhere. Nothing was changed."
+  exit 1
+fi
+if [ -L "$TARGET" ]; then
+  case "$COMMAND" in
+    verify|status) ;; # looking is harmless
+    *)
+      warn "SAFETY ABORT: '$TARGET' is a link. It leads to '$REAL_TARGET'. Nothing was changed."
+      warn "If that is the right place, name it yourself: --target \"$REAL_TARGET\""
+      exit 1
+      ;;
+  esac
+fi
+# From here on only the real place counts, checked by the same rules.
+TARGET="$REAL_TARGET"
+guard_root "$TARGET"
+
 if [ -e "$TARGET" ] && [ ! -d "$TARGET" ]; then
   warn "SAFETY ABORT: target '$TARGET' exists and is not a folder."
   exit 1
@@ -1618,7 +1655,6 @@ IMPORT_STAGE=""
 IMPORT_JOURNAL=""
 IMPORT_LAST_DIR=""
 IMPORT_TICK=0
-CAN_LINK=0
 N_COPIED=0
 N_SAME=0
 N_REVIEW=0
@@ -1784,47 +1820,67 @@ BATCH_FILES=200
 BATCH_BYTES=1000000000
 BIG_FILE=500000000
 
-import_begin_staging() {
-  local d
-  # Left over from an import that was killed. The lock guarantees that no other
-  # import is running; only folders this tool marked as its own are removed.
-  for d in "$TARGET"/.bdos-staging.*; do
-    if [ -d "$d" ] && [ ! -L "$d" ] && grep -q '^BDOS import staging' "$d/owner" 2>/dev/null; then
-      import_remove_staging "$d"
-    fi
-  done
-  IMPORT_STAGE="$(mktemp -d "$TARGET/.bdos-staging.XXXXXX")"
-  echo "BDOS import staging" > "$IMPORT_STAGE/owner"
-  mkdir "$IMPORT_STAGE/f"
-  # Hard links give a name to a file without ever replacing another one.
-  # Some drives (exFAT) have none; there, mv -n is the closest thing.
-  if link "$IMPORT_STAGE/owner" "$IMPORT_STAGE/linktest" 2>/dev/null; then CAN_LINK=1; else CAN_LINK=0; fi
+staging_mark() { # what the owner file of this staging folder must say, exactly
+  printf 'BDOS import staging\nname: %s\nuser: %s\n' "${1##*/}" "$(id -u)"
 }
 
+# Left over from an import that was killed? All of this has to be true: an
+# unfinished journal in this tree names the folder, its owner file is the one
+# this tool wrote for it, it is yours, and it holds nothing else.
+is_our_staging() {
+  local extra
+  if [ ! -d "$1" ] || [ -L "$1" ] || [ ! -O "$1" ] || [ -L "$1/f" ] || [ -L "$1/owner" ]; then return 1; fi
+  if [ "$(cat "$1/owner" 2>/dev/null || true)" != "$(staging_mark "$1")" ]; then return 1; fi
+  extra="$(find "$1" -mindepth 1 -maxdepth 1 ! -name owner ! -name f ! -name linktest ! -name .DS_Store | head -n 1)"
+  if [ -n "$extra" ]; then return 1; fi
+  grep -qxF "staging${TAB}-${TAB}-${TAB}${1##*/}" "$TARGET/000_SYSTEM/030_CHANGELOG"/*_import_*.unfinished 2>/dev/null
+}
+
+import_begin_staging() {
+  local d
+  # The lock guarantees that no other import is running.
+  for d in "$TARGET"/.bdos-staging.*; do
+    if is_our_staging "$d"; then import_remove_staging "$d"; fi
+  done
+  d="$TARGET/.bdos-staging.$$.$RANDOM$RANDOM"
+  printf 'staging\t-\t-\t%s\n' "${d##*/}" >> "$IMPORT_JOURNAL"
+  if ! mkdir "$d"; then warn "ERROR: could not create '$d'."; exit 1; fi
+  IMPORT_STAGE="$d"
+  staging_mark "$d" > "$d/owner"
+  mkdir "$d/f"
+  # A hard link gives a file its name in one step and never replaces another
+  # file. Without that there is no such promise, so then nothing is copied.
+  if ! link "$d/owner" "$d/linktest" 2>/dev/null; then
+    rm -f "$IMPORT_JOURNAL"
+    warn "SAFETY ABORT: the drive with '$TARGET' has no hard links (exFAT and FAT do not)."
+    warn "Import needs them to be sure that it never overwrites a file. Nothing was copied."
+    warn "Use a tree on the Mac's own disk or on a drive formatted as APFS. Copying from such a drive is fine."
+    exit 1
+  fi
+}
+
+# Removes only what this tool puts there; a folder with anything else stays.
 import_remove_staging() {
-  case "$1" in
-    "$TARGET"/.bdos-staging.*)
-      if command -v chflags > /dev/null 2>&1; then chflags -R nouchg "$1" 2>/dev/null || true; fi
-      rm -rf "$1"
-      ;;
-  esac
+  case "$1" in "$TARGET"/.bdos-staging.*) ;; *) return 0 ;; esac
+  if [ -L "$1" ] || [ -L "$1/f" ]; then return 0; fi
+  if command -v chflags > /dev/null 2>&1; then chflags -R nouchg "$1/f" 2>/dev/null || true; fi
+  rm -rf "$1/f"
+  rm -f "$1/owner" "$1/linktest" "$1/.DS_Store"
+  rmdir "$1" 2>/dev/null || true
 }
 
 # Give a checked, staged file its real name. Fails if the name is taken.
 import_give_name() { # import_give_name <staged file> <full destination>
   if [ -e "$2" ] || [ -L "$2" ]; then return 1; fi
-  if [ "$CAN_LINK" -eq 1 ]; then
-    if link "$1" "$2" 2>/dev/null; then return 0; fi
-    # A file locked in Finder cannot be linked: unlock, link, lock again. The
-    # staged name goes first, because it is the same file and would be stuck.
-    if command -v chflags > /dev/null 2>&1 && chflags nouchg "$1" 2>/dev/null && link "$1" "$2" 2>/dev/null; then
-      rm -f "$1"
-      chflags uchg "$2"
-      return 0
-    fi
-    return 1
+  if link "$1" "$2" 2>/dev/null; then return 0; fi
+  # A file locked in Finder cannot be linked: unlock, link, lock again. The
+  # staged name goes first, because it is the same file and would be stuck.
+  if command -v chflags > /dev/null 2>&1 && chflags nouchg "$1" 2>/dev/null && link "$1" "$2" 2>/dev/null; then
+    rm -f "$1"
+    chflags uchg "$2"
+    return 0
   fi
-  mv -n "$1" "$2" 2>/dev/null && [ ! -e "$1" ]
+  return 1
 }
 
 # Create the folders for a destination, noting the ones that are new.
@@ -2172,6 +2228,7 @@ run_import() {
   awk -F'\t' -v OFS='\t' '
     FILENAME == ARGV[1] { s[$2] = $1; next }
     FILENAME == ARGV[2] { d[$2] = $1; next }
+    $1 == "staging" { next }
     $1 == "copied" || $1 == "identical" || $1 == "review" { if (!($4 in d) || s[$3] != d[$4]) $1 = "MISSING" }
     { print }' "$IMPORT_TMP/sizes" "$IMPORT_TMP/finalsizes" "$IMPORT_JOURNAL" > "$IMPORT_TMP/journal"
   final_bad="$(grep -c "^MISSING$TAB" "$IMPORT_TMP/journal" || true)"
@@ -2187,9 +2244,10 @@ run_import() {
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (socket, pipe or device)${TAB}-${TAB}/" "$IMPORT_TMP/special"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (name)${TAB}-${TAB}/" "$IMPORT_TMP/names"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (unreadable)${TAB}-${TAB}/" "$IMPORT_TMP/unreadable"
-  } > "$IMPORT_TMP/manifest"
-  cat "$IMPORT_TMP/manifest" > "$IMPORT_JOURNAL"
-  mv "$IMPORT_JOURNAL" "$manifest"
+  } > "$IMPORT_STAGE/f/manifest"
+  # The journal stays until the finished manifest is in place.
+  mv "$IMPORT_STAGE/f/manifest" "$manifest"
+  rm -f "$IMPORT_JOURNAL"
   # Journals of earlier, interrupted runs have done their job.
   for old in "$TARGET/000_SYSTEM/030_CHANGELOG"/*_import_*.tsv.unfinished; do
     if [ -f "$old" ]; then mv -n "$old" "${old%.tsv.unfinished}_interrupted.tsv"; fi

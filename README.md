@@ -130,7 +130,7 @@ Add `--target /Volumes/FSM-BDOS` to work on the external drive, and `--dry-run` 
 - Every copy is compared with its original by SHA-256 before it gets its real name, so a damaged copy never lands among your files. The result is a manifest in `000_SYSTEM/030_CHANGELOG`.
 - Interrupted? Run the same command again: finished files are recognised and skipped.
 - Links are copied as links and never followed. A Git repository that already exists here in a different state is left on the source and reported. Sockets, pipes and devices cannot be copied and are listed.
-- Files keep their dates, permissions, Finder tags and other macOS metadata. Folders the import creates keep their date, tags, Finder comment and "only for me" permission; folders that already exist keep their own. On a target drive without macOS metadata (exFAT), some of this is lost.
+- Files keep their dates, permissions, Finder tags and other macOS metadata. Folders the import creates keep their date, tags, Finder comment and "only for me" permission; folders that already exist keep their own. The tree you import into has to be on a drive with hard links, such as APFS; exFAT and FAT are refused, because there BDOS could not promise never to overwrite a file. Copying *from* them is fine.
 - If the drive is disconnected, the import stops at once. If there is too little space, it does not start.
 - Exit code 0 means everything matches, 5 means there is something to review, 6 means it is not complete.
 - Only one command can change a tree at a time. A second one waits a few seconds and then says so.
@@ -208,7 +208,7 @@ Back up before applying. Paths change, so anything that points into BDOS by path
 
 - Replace a backup: `import` copies files in, but Time Machine or another backup keeps them safe.
 - Configure macOS, Time Machine or FileVault.
-- Touch anything outside the BDOS root, or any path containing `DDOS`.
+- Touch anything outside the BDOS root, or any path containing `DDOS`, also when a link leads there. A root that is itself a link is refused.
 
 </details>
 

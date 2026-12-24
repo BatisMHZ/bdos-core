@@ -341,10 +341,10 @@ check "file archived" test "$(cat "$A/900_ARCHIVE/600_FINANCE/620_INVOICES/old.p
 (cd "$A/200_PROJECTS" && "$RUN" archive 201_FINLYFLOW --target "$A" > "$OUT" 2>&1)
 check "archive a project from the current folder" test -f "$A/900_ARCHIVE/200_PROJECTS/201_FINLYFLOW/src/app.ts"
 AL="$SANDBOX/alias"; "$RUN" --target "$SANDBOX/real" > /dev/null 2>&1; ln -s "$SANDBOX/real" "$AL"; echo n > "$SANDBOX/real/800_INBOX/n"; echo m > "$SANDBOX/real/800_INBOX/m"
-expect_exit 0 "archive when the root is reached through a link" "$RUN" archive "$SANDBOX/real/800_INBOX/n" --target "$AL"
+expect_exit 0 "archive when the path is reached through a link" "$RUN" archive "$AL/800_INBOX/n" --target "$SANDBOX/real"
 expect_exit 0 "archive when the path has a double slash" "$RUN" archive "$SANDBOX//real/800_INBOX/m" --target "$SANDBOX/real"
 check "both archived" test -f "$SANDBOX/real/900_ARCHIVE/800_INBOX/n" -a -f "$SANDBOX/real/900_ARCHIVE/800_INBOX/m"
-echo o > "$SANDBOX/o"; expect_exit 1 "a file outside the root is still refused" "$RUN" archive "$SANDBOX/o" --target "$AL"
+echo o > "$SANDBOX/o"; expect_exit 1 "a file outside the root is still refused" "$RUN" archive "$SANDBOX/o" --target "$SANDBOX/real"
 check "archive logged" test "$(count "$A/000_SYSTEM/030_CHANGELOG" -name '*_archive_*')" -eq 3
 expect_exit 0 "install afterwards" "$RUN" --target "$A"
 check "archived project is not recreated" test ! -e "$A/200_PROJECTS/201_FINLYFLOW"
@@ -599,12 +599,58 @@ N="$SANDBOX/newmac11"; "$RUN" --target "$N" > /dev/null 2>&1
 check "a file that appears at the last moment wins" test "$(cat "$N/800_INBOX/doc")" = "other"
 check "and ours goes to review" test "$(cat "$N/800_INBOX/IMPORT_REVIEW/800_INBOX/doc")" = "doc"
 { echo '#!/bin/bash'; echo 'exit 1'; } > "$SANDBOX/race/link"
-N="$SANDBOX/newmac12"; "$RUN" --target "$N" > /dev/null 2>&1
+N="$SANDBOX/newmac12"; "$RUN" --target "$N" > /dev/null 2>&1; snapshot "$N" > "$SANDBOX/h1"
 (PATH="$SANDBOX/race:$PATH" "$RUN" import "$K" --target "$N" --apply) > "$OUT" 2>&1
-check "works on a drive without hard links" test "$?" -eq 0 -a "$(cat "$N/800_INBOX/doc")" = "doc"
-echo "changed" > "$K/800_INBOX/doc"
-(PATH="$SANDBOX/race:$PATH" "$RUN" import "$K" --target "$N" --apply) > "$OUT" 2>&1
-check "and overwrites nothing there" test "$(cat "$N/800_INBOX/doc")" = "doc" -a "$(cat "$N/800_INBOX/IMPORT_REVIEW/800_INBOX/doc")" = "changed"
+check "a target without hard links is refused" test "$?" -eq 1 -a -n "$(grep "no hard links" "$OUT")"
+snapshot "$N" > "$SANDBOX/h2"; check "before anything is copied" cmp -s "$SANDBOX/h1" "$SANDBOX/h2"
+if [ "$(uname)" = "Darwin" ] && hdiutil create -quiet -size 40m -fs ExFAT -volname BDOSTEST "$SANDBOX/ex.dmg" > /dev/null 2>&1; then
+  mkdir "$SANDBOX/exfat"; hdiutil attach -quiet -nobrowse -mountpoint "$SANDBOX/exfat" "$SANDBOX/ex.dmg"
+  "$RUN" --target "$SANDBOX/exfat/tree" > "$OUT" 2>&1; code=$?
+  check "real exFAT drive: install works or is refused, no crash" test "$code" -le 1
+  if [ "$code" -eq 0 ]; then
+    expect_exit 1 "real exFAT drive as target: import refused" "$RUN" import "$K" --target "$SANDBOX/exfat/tree" --apply
+    check "nothing arrived there" test ! -e "$SANDBOX/exfat/tree/800_INBOX/doc"
+  fi
+  mkdir -p "$SANDBOX/exfat/old/800_INBOX"; echo "from exfat" > "$SANDBOX/exfat/old/800_INBOX/note.txt"
+  N="$SANDBOX/newmac14"; "$RUN" --target "$N" > /dev/null 2>&1
+  expect_exit 0 "real exFAT drive as source: import works" "$RUN" import "$SANDBOX/exfat/old" --target "$N" --apply
+  check "with the file" test "$(cat "$N/800_INBOX/note.txt")" = "from exfat"
+  hdiutil detach -quiet -force "$SANDBOX/exfat" || true
+fi
+
+echo "Only our own staging folders are cleaned up"
+N="$SANDBOX/staging"; "$RUN" --target "$N" > /dev/null 2>&1
+mkdir -p "$N/.bdos-staging.1.1/f"; printf 'BDOS import staging\nname: .bdos-staging.1.1\nuser: %s\n' "$(id -u)" > "$N/.bdos-staging.1.1/owner"; echo mine > "$N/.bdos-staging.1.1/f/1"
+for x in 2.2 3.3; do
+  mkdir -p "$N/.bdos-staging.$x/f"; printf 'BDOS import staging\nname: .bdos-staging.%s\nuser: %s\n' "$x" "$(id -u)" > "$N/.bdos-staging.$x/owner"
+  printf 'staging\t-\t-\t.bdos-staging.%s\n' "$x" >> "$N/000_SYSTEM/030_CHANGELOG/2020-01-01_000000_import_1.tsv.unfinished"
+done
+echo mine > "$N/.bdos-staging.2.2/letter"
+expect_exit 0 "import next to look-alikes" "$RUN" import "$K" --target "$N" --apply
+check "right mark but in no journal: kept" test -f "$N/.bdos-staging.1.1/f/1"
+check "holds something else: kept" test -f "$N/.bdos-staging.2.2/letter"
+check "really ours: removed" test ! -e "$N/.bdos-staging.3.3"
+
+echo "The root itself"
+X="$SANDBOX/rootcheck"; mkdir -p "$X/DDOS/200_PROJECTS" "$X/real" "$X/parent"; echo legacy > "$X/DDOS/old.txt"
+ln -s "$X/DDOS" "$X/BDOS"; ln -s "$X/real" "$X/linked"; ln -s "$X/DDOS" "$X/parent/in"; ln -s "$X/nowhere" "$X/dead"; ln -s "$X/real" "$X/parent/ok"
+snapshot "$X" > "$SANDBOX/x1"
+for c in "install" "install --force" "new-project X" "update-docs" "archive old.txt" "save-projects" "upgrade --apply" "import $K --apply"; do
+  # shellcheck disable=SC2086
+  expect_exit 1 "root is a link to DDOS: $c" "$RUN" $c --target "$X/BDOS"
+done
+expect_exit 1 "root is a link to another folder" "$RUN" --target "$X/linked"
+check "the real place is named" grep -q -- "--target \".*/real\"" "$OUT"
+expect_exit 1 "root is a link that leads nowhere" "$RUN" --target "$X/dead"
+expect_exit 1 "a folder above it is a link into DDOS" "$RUN" --target "$X/parent/in/tree"
+expect_exit 1 "a folder above it leads nowhere" "$RUN" --target "$X/dead/tree"
+expect_exit 1 "status through a link into DDOS" "$RUN" status --target "$X/BDOS"
+snapshot "$X" > "$SANDBOX/x2"; check "nothing was created anywhere" cmp -s "$SANDBOX/x1" "$SANDBOX/x2"
+expect_exit 0 "a link above it to a normal place is fine" "$RUN" --target "$X/parent/ok/tree"
+check "and the real place is used" test -d "$X/real/tree/200_PROJECTS"
+expect_exit 1 "import from a link into DDOS" "$RUN" import "$X/BDOS" --target "$X/real/tree"
+ln -s "$HOME" "$X/home"; expect_exit 1 "a link to the home folder" "$RUN" --target "$X/home"
+expect_exit 1 "Downloads through a link" "$RUN" --target "$X/home/Downloads"
 
 echo "Links inside the tree's own folders"
 for d in 000_SYSTEM/030_CHANGELOG 900_ARCHIVE/000_SYSTEM; do

@@ -7,6 +7,8 @@
 - Only one command at a time can change a tree. A lock left by a killed command is cleared by itself.
 - The tree keeps a copy of the private project list and uses it when the list next to the script is missing.
 - Import checks each copy in a staging folder before giving it its real name, never replaces a file that appears at the last moment, keeps folder dates and tags, shows progress, and reads files that are already here only once.
+- Fixed: a BDOS root that is a link is refused, and the real location is checked, so a link can no longer lead an install into `DDOS` or a system folder.
+- Import refuses a target drive without hard links (exFAT, FAT) instead of using a weaker method, and only cleans up staging folders that its own journal names.
 - Fixed: folders BDOS itself writes to (such as `000_SYSTEM/030_CHANGELOG`) may not be links, and a `README.md` link that leads nowhere is not followed.
 - `BDOS_PROJECTS.txt` is now private and ignored by Git; `BDOS_PROJECTS.example.txt` is the public example.
 - Personal paths removed from `archive_v1`.
