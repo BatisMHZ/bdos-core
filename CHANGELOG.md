@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.1.0 - 2026-12-24
+
+- New command `import`: copies a drive or an older BDOS (v1 or v2) into this tree. Plan by default, source only read, nothing overwritten, every copy checked by SHA-256, safe to repeat after an interruption.
+- New look: colour, symbols and a progress bar in the terminal, plain text everywhere else (`--plain`, `NO_COLOR`). Clearer `--help`, redesigned README.
+- Only one command at a time can change a tree. A lock left by a killed command is cleared by itself.
+- The tree keeps a copy of the private project list and uses it when the list next to the script is missing.
+- Import checks each copy in a staging folder before giving it its real name, never replaces a file that appears at the last moment, keeps folder dates and tags, shows progress, and reads files that are already here only once.
+- Fixed: a BDOS root that is a link is refused, and the real location is checked, so a link can no longer lead an install into `DDOS` or a system folder.
+- Import refuses a target drive without hard links (exFAT, FAT) instead of using a weaker method, and only cleans up staging folders that its own journal names.
+- Fixed: folders BDOS itself writes to (such as `000_SYSTEM/030_CHANGELOG`) may not be links, and a `README.md` link that leads nowhere is not followed.
+- `BDOS_PROJECTS.txt` is now private and ignored by Git; `BDOS_PROJECTS.example.txt` is the public example.
+- Personal paths removed from `archive_v1`.
+- Fixed: `upgrade` could move files out of a folder outside BDOS when a v1 folder was a link to it. `archive`, `install` and the other commands that write now refuse zones and paths that lead through a link.
+- `upgrade` is now a legacy command; a new Mac uses `import`.
+- New Mac checklist in `README.md`; plan for 2.2 in `ROADMAP.md`.
+- `AGENTS.md` now has a routing table: what a file is, and where it goes.
+- Numbering exception: repeatable workflows may number their steps with two digits (`01_`, `02_`).
+- Walk test added to `README.md`.
+- `AGENTS.md` opens with "read this first": the rules are mandatory, projects cannot loosen them, and an agent asks when unsure.
+- New `CLAUDE.md` at the root that loads `AGENTS.md`. Without it, Claude Code would skip the BDOS rules in any project with its own `CLAUDE.md`.
+- New command `update-docs`: brings `README.md` and `AGENTS.md` in an existing tree up to date and archives the old ones. `install` and `verify` report when they are behind.
+- Fixed: the `200_PROJECTS` test now says "not money", so it no longer contradicts the rule that money is always `600_FINANCE`.
+- Fixed: `status` measures how long a file has been in the inbox, not how old the file is.
+- Tests run on macOS and Linux on GitHub at every push.
+
 ## 2.0.0 - 2026-11-15
 
 A simpler structure with one home per kind of file. Tested in a sandbox on Linux (shellcheck clean, bash 3.2 syntax only); not yet run on macOS.

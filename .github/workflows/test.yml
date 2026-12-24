@@ -1,0 +1,28 @@
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bash version (macOS must use its own 3.2)
+        run: |
+          /bin/bash --version | head -n 1
+          if [ "$RUNNER_OS" = macOS ]; then /bin/bash -c '[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 3.2 ]'; fi
+          test "$(id -u)" -ne 0
+      - name: ShellCheck
+        if: runner.os == 'Linux'
+        run: shellcheck -S warning bdos.sh test_bdos.sh test_large.sh
+      - name: Run the sandbox tests
+        run: /bin/bash test_bdos.sh
+      - name: Import 10,000 files and a 200 MB file
+        run: /bin/bash test_large.sh 200
