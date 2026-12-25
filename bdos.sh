@@ -3005,7 +3005,7 @@ import_finish() {
   {
     printf 'result\tsha256\tsource\tdestination\treason\n'
     # collect also notes why a file went where it went.
-    awk -F'\t' 'FILENAME == ARGV[1] { if ($3 != "") why[$1] = $3; next } { print ($3 in why) && $1 != "folder" ? $0 "\t" why[$3] : $0 }' \
+    awk -F'\t' 'FILENAME == ARGV[1] { if ($3 != "") why[$1] = $3; next } { line = $0; if ($1 != "folder" && ($3 in why)) line = line "\t" why[$3]; print line }' \
       "$IMPORT_TMP/files" "$IMPORT_TMP/journal"
     cat "$IMPORT_TMP/extra"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (Git repository differs)${TAB}-${TAB}/" "$IMPORT_TMP/skip"
