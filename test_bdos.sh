@@ -623,6 +623,12 @@ if [ "$(uname)" = "Darwin" ] && hdiutil create -quiet -size 40m -fs ExFAT -volna
   N="$SANDBOX/newmac14"; "$RUN" --target "$N" > /dev/null 2>&1
   expect_exit 0 "real exFAT drive as source: import works" "$RUN" import "$SANDBOX/exfat/old" --target "$N" --apply
   check "with the file" test "$(cat "$N/800_INBOX/note.txt")" = "from exfat"
+  "$RUN" --target "$SANDBOX/fromex" > /dev/null 2>&1; echo a > "$SANDBOX/exfat/old/Rechnung Größe.pdf"; cp "$SANDBOX/exfat/old/Rechnung Größe.pdf" "$SANDBOX/exfat/old/x copy.pdf"
+  xattr -w com.example.note hi "$SANDBOX/exfat/old/Rechnung Größe.pdf"
+  expect_exit 0 "real exFAT drive: collect works" "$RUN" collect "$SANDBOX/exfat/old" --target "$SANDBOX/fromex" --plain --apply
+  check "one copy of each, no ._ files" test "$(grep -c "2 copied, 0 already here, 0 to review, 0 failed" "$OUT")" -eq 1 -a -z "$(find "$SANDBOX/fromex" -name '._*')"
+  expect_exit 0 "and again" "$RUN" collect "$SANDBOX/exfat/old" --target "$SANDBOX/fromex" --plain --apply
+  check "nothing twice" grep -q " 0 to copy" "$OUT"
   hdiutil detach -quiet -force "$SANDBOX/exfat" || true
 fi
 
@@ -979,20 +985,25 @@ cp "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf" "$CS/backup old/Desktop/Rechnun
 cp "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf" "$CS/Desktop/Rechnung Telekom 01.03.2025 copy.pdf"; cp "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf" "$CS/Desktop/Rechnung Telekom (1).pdf"
 echo nvi > "$CS/Desktop/same size.pdf"; echo s1 > "$CS/Rechnungen/alt/Strom 2024.pdf"; echo i1 > "$CS/Fotos/IMG_1.JPG"; echo i2 > "$CS/Desktop/IMG_1.jpg"; echo sc > "$CS/Desktop/scan 0001.pdf"
 echo rr > "$CS/SSD/600_FINANCE/04_RECEIPTS/2024/bon 1.pdf"; echo hh > "$CS/SSD/001_PERSONAL/02_HEALTH/Größe.pdf"; echo d > "$CS/Garden Plan/design/logo.png"; echo no > "$CS/Desktop/Rechnung Kunde 1202503011.pdf"
-echo '{}' > "$CS/code/app/package.json"; echo s > "$CS/code/app/src/i.ts"; echo n > "$CS/code/app/node_modules/x/i.js"; echo h > "$CS/.hidden/h"; echo z > "$CS/My.app/Contents/z"; : > "$CS/Desktop/empty.txt"; echo sk > "$CS/skipme/s.pdf"
+echo '{}' > "$CS/code/app/package.json"; echo s > "$CS/code/app/src/i.ts"; echo n > "$CS/code/app/node_modules/x/i.js"; echo h > "$CS/.hidden/h"; echo z > "$CS/My.app/Contents/z"; : > "$CS/Desktop/empty.txt"; echo sk > "$CS/skipme/s.pdf"; echo t > "$CS/Fotos/Thumbs.db"; printf "\0\5\26\7" > "$CS/Fotos/._IMG_1.JPG"; echo ds > "$CS/Fotos/.DS_Store"; echo nd > "$CS/Desktop/Rechnung 31.02.2024.pdf"
+if [ "$(uname)" = "Darwin" ]; then xattr -wx com.apple.metadata:_kMDItemUserTags 62706C697374 "$CS/Rechnungen/alt/Strom 2024.pdf"; fi; touch -t 201905060708 "$CS/Rechnungen/alt/Strom 2024.pdf"
 mkdir -p "$CS/old/000_SYSTEM/010_RULES"; echo "x|600_FINANCE" > "$CS/old/000_SYSTEM/010_RULES/INBOX_RULES.txt"; echo "{ }" > "$CS/Desktop/package.json"
 col() { "$TR" collect "$CS" --skip skipme --target "$CT" --plain "$@"; }
 snapshot "$CT" > "$SANDBOX/k1"; find "$CS" -exec ls -ldn {} + > "$SANDBOX/k3"
 expect_exit 0 "plan" col --list; snapshot "$CT" > "$SANDBOX/k2"; check "copies nothing" cmp -s "$SANDBOX/k1" "$SANDBOX/k2"
-says "three extra copies found" "11 to copy, 3 extra copies, 0 already here, 1 empty."
+says "three extra copies found" "12 to copy, 3 extra copies, 0 already here, 1 empty."
 says "projects and apps are not taken apart" "  code/app  (3 files)"
 says "nor is an old BDOS system folder" "  old/000_SYSTEM  (1 files)"
 expect_exit 0 "copy" col --apply
-says "all of it checked" "11 copied, 0 already here, 0 to review, 0 failed, 0 checksum mismatch(es)."
+says "all of it checked" "12 copied, 0 already here, 0 to review, 0 failed, 0 checksum mismatch(es)."
 at() { check "$1" test "$(cat "$CT/$2" 2>/dev/null)" = "$3"; }
 at "invoice: clean name with its date in front" "600_FINANCE/620_INVOICES/2025/2025-03-01_Rechnung-Telekom.pdf" inv
 check "only one of the four" test "$(grep -rlx inv "$CT" | wc -l)" -eq 1
 at "sorted by the folder it was in" "600_FINANCE/620_INVOICES/2024/Strom-2024.pdf" s1
+check "its date is kept" test "$CT/600_FINANCE/620_INVOICES/2024/Strom-2024.pdf" -ot "$CT/AGENTS.md" -a -n "$(find "$CT/600_FINANCE/620_INVOICES/2024/Strom-2024.pdf" -mtime +2000)"
+if [ "$(uname)" = "Darwin" ]; then check "and its Finder tags" test "$(xattr -px com.apple.metadata:_kMDItemUserTags "$CT/600_FINANCE/620_INVOICES/2024/Strom-2024.pdf" | tr -d " \n")" = "62706C697374"; fi
+at "31 February is not a date" "600_FINANCE/620_INVOICES/2024/Rechnung-31.02.2024.pdf" nd
+check "no Thumbs.db, ._ or .DS_Store files" test -z "$(find "$CT" -name Thumbs.db -o -name "._*" -o -name .DS_Store)"
 check "a long number is not a date" test -n "$(find "$CT/600_FINANCE/620_INVOICES" -name 'Rechnung-Kunde-1202503011.pdf')"
 at "an old BDOS place and its subfolder are kept" "600_FINANCE/630_RECEIPTS/2024/bon 1.pdf" rr
 at "umlauts" "300_PERSONAL/320_HEALTH/Größe.pdf" hh
@@ -1008,6 +1019,11 @@ says "and = repeats it" "2 moved"
 mv "$CT/600_FINANCE/620_INVOICES/2025/2025-03-01_Rechnung-Telekom.pdf" "$CT/300_PERSONAL/330_HOME/phone.pdf"
 expect_exit 0 "again, after moving and renaming" col --apply; says "nothing comes twice" "0 to copy"
 echo "late" > "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf"; expect_exit 0 "a changed file" col --apply; says "is new" "1 copied"
+echo AAAA > "$CS/Desktop/twin1.pdf"; echo AAAA > "$CS/Fotos/twin2.pdf"; touch -t 202001010000 "$CS/Desktop/twin1.pdf" "$CS/Fotos/twin2.pdf"; col > "$OUT" 2>&1
+says "two equal files are one" "1 to copy, 1 extra copies"
+sleep 1; echo BBBB > "$CS/Fotos/twin2.pdf"; touch -t 202001010000 "$CS/Fotos/twin2.pdf"; col > "$OUT" 2>&1
+says "replaced by another file of the same size and date: noticed" "2 to copy, 0 extra copies"
+check "the manifest says why" grep -q "^copied.*Strom-2024.pdf${TAB:-	}folder: Rechnungen$" "$CT"/000_SYSTEM/030_CHANGELOG/*_import_*.tsv
 expect_exit 2 "inbox with a path" "$TR" inbox ../x --target "$CT"; expect_exit 1 "inbox folder that is not there" "$TR" inbox NOPE --target "$CT"
 CT="$SANDBOX/collected2"; "$TR" --target "$CT" > /dev/null 2>&1; expect_exit 0 "with --keep-names" col --keep-names --apply
 check "names stay" test -n "$(find "$CT/600_FINANCE" -name 'Rechnung Kunde 1202503011.pdf')"
@@ -1015,7 +1031,7 @@ CT="$SANDBOX/collected3"; "$TR" --target "$CT" > /dev/null 2>&1; rm -rf "$HOME/.
 { echo '#!/bin/bash'; echo "echo x >> '$SANDBOX/killat/n'"; echo "if [ \"\$(wc -l < '$SANDBOX/killat/n')\" -eq 4 ]; then kill -9 \"\$(readlink '$CT/.bdos-lock')\"; exit 1; fi"; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/killat/cp"; chmod +x "$SANDBOX/killat/cp"
 (PATH="$SANDBOX/killat:$PATH" col --apply) > /dev/null 2>&1
 check "killed while copying" test -L "$CT/.bdos-lock"
-expect_exit 0 "again" col --apply; check "every different file once" test "$(find "$CT" -type f ! -path '*/000_SYSTEM/*' -mindepth 2 -exec cat {} + | sort | uniq -d | wc -l)" -eq 0 -a "$(find "$CT" -mindepth 2 -type f ! -path '*/000_SYSTEM/*' | wc -l)" -eq 12
+expect_exit 0 "again" col --apply; check "every different file once" test "$(find "$CT" -type f ! -path '*/000_SYSTEM/*' -mindepth 2 -exec cat {} + | sort | uniq -d | wc -l)" -eq 0 -a "$(find "$CT" -mindepth 2 -type f ! -path '*/000_SYSTEM/*' | wc -l)" -eq 15
 
 if [ "$(uname)" = "Darwin" ] && hdiutil create -quiet -size 80m -fs APFS -volname BDOSAPFS "$SANDBOX/apfs.dmg" > /dev/null 2>&1; then
   echo "A tree on an external APFS drive"

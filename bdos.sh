@@ -3003,8 +3003,11 @@ import_finish() {
   fi
   if [ "$COMMAND" = "import" ]; then import_folder_details; fi
   {
-    printf 'result\tsha256\tsource\tdestination\n'
-    cat "$IMPORT_TMP/journal" "$IMPORT_TMP/extra"
+    printf 'result\tsha256\tsource\tdestination\treason\n'
+    # collect also notes why a file went where it went.
+    awk -F'\t' 'FILENAME == ARGV[1] { if ($3 != "") why[$1] = $3; next } { print ($3 in why) && $1 != "folder" ? $0 "\t" why[$3] : $0 }' \
+      "$IMPORT_TMP/files" "$IMPORT_TMP/journal"
+    cat "$IMPORT_TMP/extra"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (Git repository differs)${TAB}-${TAB}/" "$IMPORT_TMP/skip"
     sed -e "s/\$/${TAB}-/" -e "s/^/left out by --skip${TAB}-${TAB}/" "$IMPORT_TMP/skipped"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (socket, pipe or device)${TAB}-${TAB}/" "$IMPORT_TMP/special"
@@ -3037,8 +3040,9 @@ import_finish() {
 # collect: one copy of each file from a messy drive
 # ---------------------------------------------------------------------------
 # Checksums are kept between plan and copy, because reading a whole drive takes
-# long. A line only counts while size and date of the file are the same, and
-# every copy is still compared with its original.
+# long. A line only counts while size, date, time of the last change on the
+# drive and file number are the same: the first two alone can be equal for two
+# different files. Every copy is still compared with its original.
 collect_cache() {
   local dir="$HOME/.cache/bdos"
   if [ "$(uname)" = "Darwin" ]; then dir="$HOME/Library/Caches/BDOS"; fi
@@ -3108,16 +3112,18 @@ run_collect() {
     {
       n = split($0, a, "/"); p = ""
       for (i = 1; i <= n; i++) {
-        if (substr(a[i], 1, 1) == "." || (i < n && (a[i] == "node_modules" || a[i] == "Library"))) next
+        if (substr(a[i], 1, 1) == "." || (i == n && tolower(a[i]) ~ /^(thumbs\.db|desktop\.ini)$/) || (i < n && (a[i] == "node_modules" || a[i] == "Library"))) next
         p = p (i > 1 ? "/" : "") a[i]
         if (i < n && (p in u)) { c[p]++; next }
       }
       print
     }
     END { for (p in c) print c[p] "\t" p > inside }' "$IMPORT_TMP/units" - > "$IMPORT_TMP/found"
-  file_facts "$IMPORT_SOURCE" "$IMPORT_TMP/found" > "$IMPORT_TMP/src.facts"
+  file_facts "$IMPORT_SOURCE" "$IMPORT_TMP/found" exact > "$IMPORT_TMP/src.facts"
   tree_files > "$IMPORT_TMP/here"
-  file_facts "$TARGET" "$IMPORT_TMP/here" > "$IMPORT_TMP/here.facts"
+  file_facts "$TARGET" "$IMPORT_TMP/here" exact > "$IMPORT_TMP/here.facts"
+
+  sort -u -o "$IMPORT_TMP/unreadable" "$IMPORT_TMP/unreadable"
 
   # Only files of equal size can be copies of each other.
   cat "$IMPORT_TMP/src.facts" "$IMPORT_TMP/here.facts" | cut -f 1 | sort | uniq -d > "$IMPORT_TMP/samesize"
@@ -3198,7 +3204,10 @@ function by_rule(t,   i, j, n, w) {
   return ""
 }
 function by_project(t,   i) { for (i = 1; i <= projects; i++) if (index(" " t " ", " " short[i] " ")) return "200_PROJECTS/" project[i]; return "" }
-function real_date(y, m, d) { return (y >= 1950 && y <= 2099 && m >= 1 && m <= 12 && d >= 1 && d <= 31) }
+function real_date(y, m, d) {
+  if (y < 1950 || y > 2099 || m < 1 || m > 12 || d < 1) return 0
+  return d <= (m == 2 ? (y % 4 == 0 ? 29 : 28) : (m == 4 || m == 6 || m == 9 || m == 11) ? 30 : 31)
+}
 # Finds a date in the name; sets date, and rest to the name without it.
 function find_date(t,   s, y, m, d, before, after) {
   date = ""; rest = t
@@ -3292,10 +3301,13 @@ scratch() { # a temporary folder that is removed at the end
   : > "$IMPORT_TMP/unreadable"; : > "$IMPORT_TMP/skip"
 }
 
-file_facts() { # file_facts <root> <list> : bytes TAB modified TAB path
+file_facts() { # file_facts <root> <list> [exact] : bytes TAB modified TAB path
   local -a tool
+  local gnu="%Y" bsd="%m"
+  # exact: modified/changed/file number, which still counts as a number in awk.
+  if [ "${3:-}" = "exact" ]; then gnu="%Y/%Z/%i"; bsd="%m/%c/%i"; fi
   if [ ! -s "$2" ]; then return 0; fi
-  if stat --version > /dev/null 2>&1; then tool=(stat --printf '%s\t%Y\t%n\n'); else tool=(stat -f "%z${TAB}%m${TAB}%N"); fi
+  if stat --version > /dev/null 2>&1; then tool=(stat --printf "%s\\t$gnu\\t%n\\n"); else tool=(stat -f "%z${TAB}$bsd${TAB}%N"); fi
   (cd "$1" && sed -e 's|^|./|' "$2" | tr '\n' '\0' | xargs -0 "${tool[@]}" 2>/dev/null || true) | sed -e "s|${TAB}\./|${TAB}|"
 }
 
