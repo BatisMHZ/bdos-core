@@ -725,6 +725,7 @@ kill_at "checked, not yet named" link 2
 kill_at "half of the names given" link 6
 kill_at "during the last check" stat 4
 kill_at "while setting folder dates" touch 1
+kill_at "during the last checksums" "$hashtool" 4
 kill_at "just before the manifest" mv 1
 
 echo "Two commands at the same time"
@@ -1032,6 +1033,54 @@ CT="$SANDBOX/collected3"; "$TR" --target "$CT" > /dev/null 2>&1; rm -rf "$HOME/.
 (PATH="$SANDBOX/killat:$PATH" col --apply) > /dev/null 2>&1
 check "killed while copying" test -L "$CT/.bdos-lock"
 expect_exit 0 "again" col --apply; check "every different file once" test "$(find "$CT" -type f ! -path '*/000_SYSTEM/*' -mindepth 2 -exec cat {} + | sort | uniq -d | wc -l)" -eq 0 -a "$(find "$CT" -mindepth 2 -type f ! -path '*/000_SYSTEM/*' | wc -l)" -eq 15
+
+echo "Collect: nothing is left out in silence"
+L="$SANDBOX/leftovers"; mkdir -p "$L"/{.ssh,.config/tool,.claude,.stuff,a,b,code/.git,web/node_modules/z,Library/Mail,node_modules/q,"$(printf 'line\nbreak')"}
+for i in .ssh/id .config/tool/c .claude/s .stuff/s code/.git/g web/package.json web/node_modules/z/z Library/Mail/m node_modules/q/q a/.env; do echo "$i" > "$L/$i"; done
+echo r > "$L/a/Rechnung 01.02.2024.pdf"; ln -s ../a "$L/a/loop"; ln -s /nowhere "$L/a/dead"; ln -s x "$L/.stuff/l"; mkfifo "$L/a/pipe"
+CT="$SANDBOX/left1"; "$TR" --target "$CT" > /dev/null 2>&1
+lef() { "$TR" collect "$L" --target "$CT" --plain "$@"; }
+manifest() { cat "$CT"/000_SYSTEM/030_CHANGELOG/*_import_*.tsv; }
+expect_exit 0 "plan with a line break in a name" lef; says "says so" "contains a line break or tab"; rmdir "$L"/line*
+expect_exit 0 "plan" lef; for i in "  .ssh  (1 files)" "  .config  (1 files)" "  .claude  (1 files)" "  a/.env  (1 files)" "  .stuff  (2 files)" "  Library  (1 files)" "  node_modules  (1 files)" "  a/loop  (points to ../a)" "  a/dead  (points to /nowhere)" "  a/pipe" "  web  (2 files)"; do says "shown: ${i#  }" "$i"; done
+expect_exit 0 "copy" lef --apply
+check "only the document was copied" test -z "$(grep -rlxE "$(cd "$L" && find . -type f ! -name "*.pdf" | sed "s|^./||" | tr "\n" "|" | sed "s/|$//")" "$CT")" -a "$(manifest | grep -c "^copied")" -eq 1
+for i in .ssh .config .claude a/.env .stuff Library node_modules a/loop a/dead a/pipe web code; do check "in the manifest: $i" test "$(manifest | awk -F'\t' -v p="$i" '$3 == p' | wc -l)" -eq 1; done
+check "logins are marked" test "$(manifest | grep -c "may hold logins or keys")" -eq 4
+check "a link keeps its goal in the manifest" test -n "$(manifest | grep "a/dead.*points to /nowhere")"
+
+echo "Collect: changes while it is working"
+wrap() { # wrap <tool> <line of shell that runs first> : puts a changed tool in front
+  rm -rf "$SANDBOX/wrap"; mkdir "$SANDBOX/wrap"; printf '#!/bin/bash\n%s\n' "$2" > "$SANDBOX/wrap/$1"; chmod +x "$SANDBOX/wrap/$1"
+}
+fresh() { L="$SANDBOX/chg"; CT="$SANDBOX/chgt"; rm -rf "$L" "$CT"; mkdir -p "$L/a" "$L/b"; "$TR" --target "$CT" > /dev/null 2>&1; echo "12345" > "$L/a/Rechnung A.pdf"; echo "other" > "$L/a/Rechnung B.pdf"; }
+wlef() { (PATH="$SANDBOX/wrap:$PATH" lef --apply); }
+real="$(command -v link)"; fresh
+wrap link "$real \"\$@\" || exit 1; case \"\$2\" in *Rechnung-A.pdf) echo 54321 > \"\$2\" ;; esac"
+expect_exit 6 "a copy changed to other content of the same length, after it was checked" wlef
+says "is named" "CHANGED  600_FINANCE/620_INVOICES"; check "and never called complete" test -z "$(grep "Every copy matches" "$OUT")"
+check "and in the manifest" test "$(manifest | grep -c "^CHANGED.*Rechnung A.pdf")" -eq 1
+fresh; wrap link "$real \"\$@\" || exit 1; case \"\$2\" in *Rechnung-A.pdf) rm -f \"\$2\" ;; esac"
+expect_exit 6 "a copy that vanished" wlef; says "is named" "MISSING  600_FINANCE/620_INVOICES"
+fresh; cp "$L/a/Rechnung A.pdf" "$L/b/Rechnung A copy.pdf"; real="$(command -v cp)"
+wrap cp "case \"\$*\" in *'a/Rechnung A.pdf'*) echo 99999 > '$L/a/Rechnung A.pdf' ;; esac; exec $real \"\$@\""
+expect_exit 6 "original changed, its duplicate not" wlef; says "the duplicate is named" "b/Rechnung A copy.pdf: counted as a copy of"
+rm -rf "$SANDBOX/wrap"; expect_exit 0 "running it again" lef --apply
+check "brings the duplicate over" test "$(grep -rlx 12345 "$CT/600_FINANCE" | wc -l)" -eq 1
+fresh; echo "12345" > "$CT/300_PERSONAL/330_HOME/mine.pdf"; real="$(command -v cp)"
+wrap cp "echo 88888 > '$CT/300_PERSONAL/330_HOME/mine.pdf'; exec $real \"\$@\""
+sleep 1; expect_exit 6 "a file that was already here changes" wlef; says "is named" "a/Rechnung A.pdf: counted as already here, but"
+fresh; echo x > "$L/a/gone.pdf"; real="$(command -v xargs)"; wrap xargs "rm -f '$L/a/gone.pdf'; exec $real \"\$@\""
+expect_exit 6 "a file that vanishes during the search" wlef; says "is named" "a/gone.pdf: could not be examined"
+if [ "$(id -u)" -ne 0 ]; then
+  fresh; mkdir "$L/shut"; echo s > "$L/shut/s.pdf"; chmod 000 "$L/shut" "$L/a/Rechnung B.pdf"
+  expect_exit 6 "unreadable file and folder" lef --apply; says "the file" "FAILED   a/Rechnung B.pdf"; says "the folder" "shut"
+  chmod 755 "$L/shut"; chmod 644 "$L/a/Rechnung B.pdf"; expect_exit 0 "readable again" lef --apply
+  check "now all are there" test "$(grep -rlx -e 12345 -e other -e s "$CT/600_FINANCE" "$CT/800_INBOX" | wc -l)" -eq 3
+fi
+fresh; printf 'nfc\n' > "$L/a/$(printf 'Gr\303\266\303\237e.pdf')"; printf 'nfd\n' > "$L/b/$(printf 'Gro\314\210\303\237e.pdf')"
+lef --apply > "$OUT" 2>&1; code=$?
+check "one name written in two ways (ö and o¨), two contents: both arrive" test "$(grep -rlx -e nfc -e nfd "$CT/800_INBOX" | wc -l)" -eq 2 -a \( "$code" -eq 0 -o "$code" -eq 5 \)
 
 if [ "$(uname)" = "Darwin" ] && hdiutil create -quiet -size 80m -fs APFS -volname BDOSAPFS "$SANDBOX/apfs.dmg" > /dev/null 2>&1; then
   echo "A tree on an external APFS drive"

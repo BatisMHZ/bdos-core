@@ -3107,7 +3107,9 @@ collect_read_batch() { # checksums for one batch, saved at once
   cut -f 2 "$IMPORT_TMP/batch" > "$IMPORT_TMP/h.list"
   import_hashes "$READ_ROOT" "$IMPORT_TMP/h.list" > "$IMPORT_TMP/h.now"
   if [ "$READ_ROOT" = "$IMPORT_SOURCE" ]; then import_check_source; fi
-  ROOT_="$READ_ROOT" awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { f[$3] = $1 OFS $2; next } ($2 in f) { print ENVIRON["ROOT_"] "/" $2, f[$2], $1 }' \
+  # Not for files changed seconds ago: a second change in the same second would
+  # not show in their dates.
+  ROOT_="$READ_ROOT" awk -F'\t' -v OFS='\t' -v now="$(date +%s)" 'FILENAME == ARGV[1] { split($2, t, "/"); if (t[2] < now - 3) f[$3] = $1 OFS $2; next } ($2 in f) { print ENVIRON["ROOT_"] "/" $2, f[$2], $1 }' \
     "$READ_FACTS" "$IMPORT_TMP/h.now" >> "$CACHE" 2>/dev/null || true
   cat "$IMPORT_TMP/h.now" >> "$READ_OUT"
   : > "$IMPORT_TMP/batch"

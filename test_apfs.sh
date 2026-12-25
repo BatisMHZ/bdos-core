@@ -55,6 +55,13 @@ one_pair() { # one_pair <format of the old disk> <format of the new disk>
   i=0; while [ "$(find "$T/800_INBOX/SORT" -type f 2>/dev/null | wc -l)" -lt 300 ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
   hdiutil detach -quiet -force "$T"; wait "$pid"; check "new disk pulled out: it stops with an error" test "$?" -ne 0
   on "$T" "$BOX/t.sparseimage"
+  # Then the old disk.
+  "$HERE/bdos.sh" collect "$S" --target "$T" --plain --apply > "$BOX/out" 2>&1 & pid=$!
+  F="$(find "$T/800_INBOX/SORT" -type f | wc -l)"
+  i=0; while [ "$(find "$T/800_INBOX/SORT" -type f | wc -l)" -lt $((F + 200)) ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+  hdiutil detach -quiet -force "$S"; wait "$pid"; check "old disk pulled out: it stops with an error" test "$?" -ne 0
+  check "and does not call it complete" test -z "$(grep "Every copy matches" "$BOX/out")"
+  on "$S" "$BOX/s.sparseimage"
   # The program is killed in the middle.
   F="$(find "$T/800_INBOX/SORT" -type f | wc -l)"; echo "  $((F)) files were there after reconnecting"
   sums "$T" > "$BOX/half"; sums "$S" > "$BOX/there"
