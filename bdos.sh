@@ -3032,6 +3032,15 @@ import_finish() {
     awk -F'\t' '$1 == "MISSING" || $1 == "CHANGED" { print "  " $1 "  " $4 } $1 == "NOT DONE" { print "  " $1 "  " $3 }' "$IMPORT_TMP/journal" >&2
   fi
   if [ "$COMMAND" = "import" ]; then import_folder_details; fi
+  if [ "$COMMAND" = "collect" ]; then
+    collect_last_look > "$IMPORT_TMP/later"
+    if [ -s "$IMPORT_TMP/later" ]; then
+      warn "Changed while BDOS was working. Run the same command again for these:"
+      cat "$IMPORT_TMP/later" >&2
+      final_bad=$((final_bad + $(count_lines < "$IMPORT_TMP/later")))
+      sed -e "s/^  /NOT DONE${TAB}-${TAB}/" -e "s/\$/${TAB}-/" "$IMPORT_TMP/later" >> "$IMPORT_TMP/extra"
+    fi
+  fi
   {
     printf 'result\tsha256\tsource\tdestination\treason\n'
     # collect also notes why a file went where it went.
@@ -3064,6 +3073,7 @@ import_finish() {
     exit 5
   fi
   log "Every copy matches its original. The source was not changed."
+  if [ "$COMMAND" = "collect" ]; then log "What was left on the source, and why, is in the manifest. Go through that before you ever erase the source."; fi
 }
 
 # ---------------------------------------------------------------------------
@@ -3105,7 +3115,7 @@ collect_checksums() { # collect_checksums <root> <facts> <list> <output>
 }
 
 run_collect() {
-  local all copies empty units renamed
+  local all copies empty units renamed counted sidecars from line
 
   resolve_source
   if ! looks_like_bdos_root || has_v1_layout; then
@@ -3136,23 +3146,55 @@ run_collect() {
   } | sort -u | awk '
     # Keep the topmost only.
     tolower($0) ~ /(^|\/)(desktop|schreibtisch|downloads|documents|dokumente|pictures|bilder|movies|filme|music|musik)$/ { next }
+    # What lies in a hidden, node_modules or Library folder is counted there.
+    /(^|\/)(\.|node_modules(\/|$)|Library\/)/ { next }
     { n = split($0, a, "/"); p = ""; for (i = 1; i < n; i++) { p = p (i > 1 ? "/" : "") a[i]; if (p in u) next } u[$0] = 1; print }' > "$IMPORT_TMP/units"
-  import_find -type f | awk -v inside="$IMPORT_TMP/units.count" '
+
+  # Everything on the source ends up in exactly one list: to look at, a link, a
+  # pipe or device, or counted with the folder because of which it is left.
+  : > "$IMPORT_TMP/found"; : > "$IMPORT_TMP/units.count"; : > "$IMPORT_TMP/groups"
+  import_find -type f | import_drop_sidecars > "$IMPORT_TMP/scan.f"
+  sidecars=$(($(count_lines < "$IMPORT_TMP/withsidecars") - $(count_lines < "$IMPORT_TMP/scan.f")))
+  import_find -type l > "$IMPORT_TMP/scan.l"
+  import_find ! -type f ! -type d ! -type l > "$IMPORT_TMP/scan.s"
+  { sed -e "s/^/f${TAB}/" "$IMPORT_TMP/scan.f"; sed -e "s/^/l${TAB}/" "$IMPORT_TMP/scan.l"; sed -e "s/^/s${TAB}/" "$IMPORT_TMP/scan.s"; } \
+    | OUT_="$IMPORT_TMP" awk '
+    BEGIN { o = ENVIRON["OUT_"] }
+    function why(name) {
+      name = tolower(name)
+      if (name == "node_modules") return "4 rebuilt by tools"
+      if (name == "library") return "3 data of apps, such as mail, messages and settings"
+      if (name ~ /^(thumbs\.db|desktop\.ini)$/) return "5 made by Windows for itself"
+      if (name ~ /^\.(trash|trash-.*|cache|npm|nvm|cargo|rustup|gradle|m2|pyenv|rbenv|bun|yarn|pnpm-store|venv|tox|next|turbo|parcel-cache|pytest_cache|mypy_cache|ruff_cache)$/) return "4 rebuilt by tools"
+      if (name ~ /^\.trash/) return "5 trash"
+      if (name ~ /^\.(ssh|gnupg|aws|azure|kube|docker|config|claude.*|codex|cursor|gemini|openai|anthropic|netrc|npmrc|pypirc|pgpass|password-store|git-credentials|env|env\..*|envrc|.*_history)$/) return "1 may hold logins or keys"
+      return "2 hidden"
+    }
     FILENAME == ARGV[1] { u[$0] = 1; c[$0] = 0; next }
     {
-      n = split($0, a, "/"); p = ""
+      type = substr($0, 1, 1); path = substr($0, 3)
+      n = split(path, a, "/"); p = ""
       for (i = 1; i <= n; i++) {
-        if (substr(a[i], 1, 1) == "." || (i == n && tolower(a[i]) ~ /^(thumbs\.db|desktop\.ini)$/) || (i < n && (a[i] == "node_modules" || a[i] == "Library"))) next
         p = p (i > 1 ? "/" : "") a[i]
+        if (substr(a[i], 1, 1) == "." || (i < n && (a[i] == "node_modules" || a[i] == "Library")) || (i == n && type == "f" && tolower(a[i]) ~ /^(thumbs\.db|desktop\.ini)$/)) { g[why(a[i]) "\t" p]++; next }
         if (i < n && (p in u)) { c[p]++; next }
       }
-      print
+      print path > (o "/" (type == "f" ? "found" : type == "l" ? "links.left" : "special"))
     }
-    END { for (p in c) print c[p] "\t" p > inside }' "$IMPORT_TMP/units" - > "$IMPORT_TMP/found"
+    END { for (p in c) print c[p] "\t" p > (o "/units.count"); for (p in g) print p "\t" g[p] > (o "/groups") }' "$IMPORT_TMP/units" -
+  # The same counted by a search of its own. Nothing may fall between.
+  touch "$IMPORT_TMP/links.left"
+  all="$(import_find ! -type d | count_lines)"
+  counted=$((sidecars + $(cat "$IMPORT_TMP/found" "$IMPORT_TMP/links.left" "$IMPORT_TMP/special" | count_lines) + $(awk -F'\t' '{ s += $1 } END { print s + 0 }' "$IMPORT_TMP/units.count") + $(awk -F'\t' '{ s += $3 } END { print s + 0 }' "$IMPORT_TMP/groups")))
+  if [ "$all" -ne "$counted" ]; then
+    printf 'The source holds %s entries, but %s were listed. Did something change on it? Run the command again.\n' "$all" "$counted" >> "$IMPORT_TMP/unreadable"
+  fi
   file_facts "$IMPORT_SOURCE" "$IMPORT_TMP/found" exact > "$IMPORT_TMP/src.facts"
   tree_files > "$IMPORT_TMP/here"
   file_facts "$TARGET" "$IMPORT_TMP/here" exact > "$IMPORT_TMP/here.facts"
 
+  # A file that cannot even be looked at must not drop out of the lists.
+  awk -F'\t' 'FILENAME == ARGV[1] { have[$3] = 1; next } !($0 in have) { print $0 ": could not be examined" }' "$IMPORT_TMP/src.facts" "$IMPORT_TMP/found" >> "$IMPORT_TMP/unreadable"
   sort -u -o "$IMPORT_TMP/unreadable" "$IMPORT_TMP/unreadable"
 
   # Only files of equal size can be copies of each other.
@@ -3163,6 +3205,10 @@ run_collect() {
   IMPORT_TICK=$SECONDS
   collect_checksums "$IMPORT_SOURCE" "$IMPORT_TMP/src.facts" "$IMPORT_TMP/read.src" "$IMPORT_TMP/hash.src"
   collect_checksums "$TARGET" "$IMPORT_TMP/here.facts" "$IMPORT_TMP/read.here" "$IMPORT_TMP/hash.here"
+
+  # Not readable now: it is not compared, and copying it will be tried.
+  awk -F'\t' 'FILENAME == ARGV[1] { have[$2] = 1; next } !($0 in have) { print "  " $0 }' "$IMPORT_TMP/hash.src" "$IMPORT_TMP/read.src" > "$IMPORT_TMP/unread"
+  if [ -s "$IMPORT_TMP/unread" ]; then warn "Could not be read just now. With --apply it is tried again, and reported if that fails:"; cat "$IMPORT_TMP/unread" >&2; fi
 
   # Of equal files keep the one with the cleanest name, then not from a backup
   # folder, then the oldest, then the shortest path.
@@ -3213,14 +3259,58 @@ run_collect() {
     if [ "$LIST_FILES" -eq 1 ]; then log_lines < "$IMPORT_TMP/units.show"; else show_some "$IMPORT_TMP/units.show" 15; fi
     sed -e "s/\$/${TAB}-/" -e "s/^/left as a whole on the source${TAB}-${TAB}/" "$IMPORT_TMP/units" >> "$IMPORT_TMP/extra"
   fi
-  log "Hidden files, node_modules and Library folders are left out."
+  collect_show_left
   if [ -s "$IMPORT_TMP/skipped" ]; then log "Left out, as you asked:"; sed -e 's/^/  /' "$IMPORT_TMP/skipped"; fi
   import_warn_logins
   if [ -s "$IMPORT_TMP/names" ]; then warn "NOT collected, the name contains a line break or tab (rename it first):"; sed -e 's/^/  /' "$IMPORT_TMP/names" >&2; fi
   if [ -s "$IMPORT_TMP/unreadable" ]; then warn "NOT collected, could not be read:"; sed -e 's/^/  /' "$IMPORT_TMP/unreadable" >&2; fi
-  if [ ! -s "$IMPORT_TMP/files" ] && [ ! -s "$IMPORT_TMP/unreadable" ] && [ ! -s "$IMPORT_TMP/names" ]; then log "Done. There is nothing new to copy."; return 0; fi
+  if [ ! -s "$IMPORT_TMP/files" ] && [ ! -s "$IMPORT_TMP/unreadable" ] && [ ! -s "$IMPORT_TMP/names" ]; then
+    log "There is nothing new to copy."
+    if [ "$APPLY" -ne 1 ]; then return 0; fi
+  fi
   import_finish
   if [ "$APPLY" -eq 1 ]; then log "Decide about the unsure ones: ./$SCRIPT_NAME inbox SORT --apply"; fi
+}
+
+# What stays behind: shown in short, listed completely with --list and in the
+# manifest. Links are not copied, because they would point nowhere after sorting.
+collect_show_left() {
+  local k title from points
+  while IFS= read -r from; do
+    points="$(readlink "$IMPORT_SOURCE/$from" 2>/dev/null | tr '\n\r\t' '???')"
+    printf 'link, not copied\t-\t%s\t-\tpoints to %s\n' "$from" "${points%\?}"
+  done < "$IMPORT_TMP/links.left" > "$IMPORT_TMP/links.rows"
+  sort "$IMPORT_TMP/groups" | awk -F'\t' -v OFS='\t' '{ print "left on the source", "-", $2, "-", substr($1, 3) ", files: " $3 }' > "$IMPORT_TMP/groups.rows"
+  cat "$IMPORT_TMP/links.rows" "$IMPORT_TMP/groups.rows" >> "$IMPORT_TMP/extra"
+  for k in "1 May hold logins or keys. BDOS is no place for them; move them by hand" "2 Hidden folders and files" "3 Library folders with data of apps, such as mail and messages" "4 Rebuilt by tools when needed" "5 Trash and files Windows made for itself"; do
+    title="${k#* }"
+    awk -F'\t' -v k="${k%% *}" 'substr($1, 1, 1) == k { print $3 "\t" $2 }' "$IMPORT_TMP/groups" | sort -t "$TAB" -k1,1nr -k2 | awk -F'\t' '{ print "  " $2 "  (" $1 " files)" }' > "$IMPORT_TMP/show"
+    if [ -s "$IMPORT_TMP/show" ]; then log "Left on the source: $title ($(count_lines < "$IMPORT_TMP/show")):"; show_some "$IMPORT_TMP/show" 15; fi
+  done
+  if [ -s "$IMPORT_TMP/links.rows" ]; then
+    log "Left on the source: links, they would point nowhere after sorting ($(count_lines < "$IMPORT_TMP/links.rows")):"
+    awk -F'\t' '{ print "  " $3 "  (" $5 ")" }' "$IMPORT_TMP/links.rows" > "$IMPORT_TMP/show"; show_some "$IMPORT_TMP/show" 15
+  fi
+  if [ -s "$IMPORT_TMP/special" ]; then
+    log "Left on the source: not files but sockets, pipes or devices ($(count_lines < "$IMPORT_TMP/special")):"
+    sed -e 's/^/  /' "$IMPORT_TMP/special" > "$IMPORT_TMP/show"; show_some "$IMPORT_TMP/show" 15
+  fi
+  log "Not listed: what macOS keeps for itself on every drive, such as .DS_Store, the search index and the drive's trash."
+}
+
+# During a copy that takes hours, files can change. Two promises are checked at
+# the end: what was "already here" still is, and what was left as a copy of
+# another file really has the content that arrived.
+collect_last_look() {
+  awk -F'\t' '$1 == "already here" { print $4 }' "$IMPORT_TMP/extra" | sort -u > "$IMPORT_TMP/still"
+  file_facts "$TARGET" "$IMPORT_TMP/still" exact > "$IMPORT_TMP/still.facts"
+  awk -F'\t' '
+    FILENAME == ARGV[1] { was[$3] = $1 "\t" $2; next }
+    FILENAME == ARGV[2] { is[$3] = $1 "\t" $2; next }
+    FILENAME == ARGV[3] { arrived[$3] = $2; next }
+    $1 == "already here" && was[$4] != is[$4] { print "  " $3 ": counted as already here, but " $4 " has changed" }
+    $1 ~ /^copy of/ && ($4 in arrived) && arrived[$4] != "-" && arrived[$4] != $2 { print "  " $3 ": counted as a copy of " $4 ", but that has changed" }
+  ' "$IMPORT_TMP/here.facts" "$IMPORT_TMP/still.facts" "$IMPORT_TMP/journal" "$IMPORT_TMP/extra"
 }
 
 # Decides where a file goes and what it is called. Input: rules, projects, old
