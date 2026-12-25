@@ -971,6 +971,50 @@ mkdir -p "$HOME/.claude"; echo '{ "permissions": { "ask": ["Bash(rm *)", "Bash(m
 expect_exit 0 "with the ask list" ag; says "is seen" "settings.json names rm, mv and git push"; rm -r "$HOME/.claude"
 rm "$A2/CLAUDE.md"; expect_exit 0 "root rules missing" ag; says "with the fix" "CLAUDE.md      missing. Run: ./bdos.sh update-docs"
 
+echo "Collect: one copy of each file from a messy drive"
+CS="$SANDBOX/BATIS"; CT="$SANDBOX/collected"; "$TR" --target "$CT" > /dev/null 2>&1; "$TR" new-project "Garden Plan" --target "$CT" --no-projects > /dev/null 2>&1
+mkdir -p "$CS/Desktop" "$CS/backup old/Desktop" "$CS/Rechnungen/alt" "$CS/Fotos" "$CS/SSD/600_FINANCE/04_RECEIPTS/2024" "$CS/SSD/001_PERSONAL/02_HEALTH" "$CS/code/app/src" "$CS/code/app/node_modules/x" "$CS/Garden Plan/design" "$CS/.hidden" "$CS/My.app/Contents" "$CS/skipme"
+echo inv > "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf"
+cp "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf" "$CS/backup old/Desktop/Rechnung Telekom 01.03.2025.pdf"
+cp "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf" "$CS/Desktop/Rechnung Telekom 01.03.2025 copy.pdf"; cp "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf" "$CS/Desktop/Rechnung Telekom (1).pdf"
+echo nvi > "$CS/Desktop/same size.pdf"; echo s1 > "$CS/Rechnungen/alt/Strom 2024.pdf"; echo i1 > "$CS/Fotos/IMG_1.JPG"; echo i2 > "$CS/Desktop/IMG_1.jpg"; echo sc > "$CS/Desktop/scan 0001.pdf"
+echo rr > "$CS/SSD/600_FINANCE/04_RECEIPTS/2024/bon 1.pdf"; echo hh > "$CS/SSD/001_PERSONAL/02_HEALTH/Größe.pdf"; echo d > "$CS/Garden Plan/design/logo.png"; echo no > "$CS/Desktop/Rechnung Kunde 1202503011.pdf"
+echo '{}' > "$CS/code/app/package.json"; echo s > "$CS/code/app/src/i.ts"; echo n > "$CS/code/app/node_modules/x/i.js"; echo h > "$CS/.hidden/h"; echo z > "$CS/My.app/Contents/z"; : > "$CS/Desktop/empty.txt"; echo sk > "$CS/skipme/s.pdf"
+col() { "$TR" collect "$CS" --skip skipme --target "$CT" --plain "$@"; }
+snapshot "$CT" > "$SANDBOX/k1"; find "$CS" -exec ls -ldn {} + > "$SANDBOX/k3"
+expect_exit 0 "plan" col --list; snapshot "$CT" > "$SANDBOX/k2"; check "copies nothing" cmp -s "$SANDBOX/k1" "$SANDBOX/k2"
+says "three extra copies found" "10 to copy, 3 extra copies, 0 already here, 1 empty."
+says "projects and apps are not taken apart" "  code/app"
+expect_exit 0 "copy" col --apply
+says "all of it checked" "10 copied, 0 already here, 0 to review, 0 failed, 0 checksum mismatch(es)."
+at() { check "$1" test "$(cat "$CT/$2" 2>/dev/null)" = "$3"; }
+at "invoice: clean name with its date in front" "600_FINANCE/620_INVOICES/2025/2025-03-01_Rechnung-Telekom.pdf" inv
+check "only one of the four" test "$(grep -rlx inv "$CT" | wc -l)" -eq 1
+at "sorted by the folder it was in" "600_FINANCE/620_INVOICES/2024/Strom-2024.pdf" s1
+check "a long number is not a date" test -n "$(find "$CT/600_FINANCE/620_INVOICES" -name 'Rechnung-Kunde-1202503011.pdf')"
+at "an old BDOS place and its subfolder are kept" "600_FINANCE/630_RECEIPTS/2024/bon 1.pdf" rr
+at "umlauts" "300_PERSONAL/320_HEALTH/Größe.pdf" hh
+at "a project keeps its folders" "200_PROJECTS/201_GARDEN_PLAN/design/logo.png" d
+at "unsure goes to SORT, name unchanged" "800_INBOX/SORT/DOCUMENTS/scan 0001.pdf" sc
+check "two different pictures with one name are both kept" test "$(cat "$CT"/800_INBOX/SORT/PICTURES/* | sort | tr '\n' ' ')" = "i1 i2 "
+check "no code, hidden, app or skipped files" test -z "$(find "$CT" -name 'i.ts' -o -name h -o -name z -o -name 's.pdf' -o -name empty.txt)"
+check "the manifest accounts for every copy" test "$(cat "$CT"/000_SYSTEM/030_CHANGELOG/*_import_*.tsv | grep -c "^copy of the same file.*Rechnung Telekom 01.03.2025.pdf$")" -eq 3
+find "$CS" -exec ls -ldn {} + > "$SANDBOX/k4"; check "the drive is unchanged" cmp -s "$SANDBOX/k3" "$SANDBOX/k4"
+printf 'y\n300_PERSONAL/330_HOME\n=\n\nq\n' > "$SANDBOX/answers"; "$TR" inbox SORT --apply --target "$CT" --plain < "$SANDBOX/answers" > "$OUT" 2>&1
+check "SORT: a typed folder is used" test "$(find "$CT/300_PERSONAL/330_HOME" -type f | wc -l)" -ge 1
+says "and = repeats it" "2 moved"
+mv "$CT/600_FINANCE/620_INVOICES/2025/2025-03-01_Rechnung-Telekom.pdf" "$CT/300_PERSONAL/330_HOME/phone.pdf"
+expect_exit 0 "again, after moving and renaming" col --apply; says "nothing comes twice" "0 to copy"
+echo "late" > "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf"; expect_exit 0 "a changed file" col --apply; says "is new" "1 copied"
+expect_exit 2 "inbox with a path" "$TR" inbox ../x --target "$CT"; expect_exit 1 "inbox folder that is not there" "$TR" inbox NOPE --target "$CT"
+CT="$SANDBOX/collected2"; "$TR" --target "$CT" > /dev/null 2>&1; expect_exit 0 "with --keep-names" col --keep-names --apply
+check "names stay" test -n "$(find "$CT/600_FINANCE" -name 'Rechnung Kunde 1202503011.pdf')"
+CT="$SANDBOX/collected3"; "$TR" --target "$CT" > /dev/null 2>&1; rm -rf "$HOME/.cache/bdos" "$HOME/Library/Caches/BDOS" "$SANDBOX/killat"; mkdir "$SANDBOX/killat"
+{ echo '#!/bin/bash'; echo "echo x >> '$SANDBOX/killat/n'"; echo "if [ \"\$(wc -l < '$SANDBOX/killat/n')\" -eq 4 ]; then kill -9 \"\$(readlink '$CT/.bdos-lock')\"; exit 1; fi"; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/killat/cp"; chmod +x "$SANDBOX/killat/cp"
+(PATH="$SANDBOX/killat:$PATH" col --apply) > /dev/null 2>&1
+check "killed while copying" test -L "$CT/.bdos-lock"
+expect_exit 0 "again" col --apply; check "every different file once" test "$(find "$CT" -type f ! -path '*/000_SYSTEM/*' -mindepth 2 -exec cat {} + | sort | uniq -d | wc -l)" -eq 0 -a "$(find "$CT" -mindepth 2 -type f ! -path '*/000_SYSTEM/*' | wc -l)" -eq 11
+
 if [ "$(uname)" = "Darwin" ] && hdiutil create -quiet -size 80m -fs APFS -volname BDOSAPFS "$SANDBOX/apfs.dmg" > /dev/null 2>&1; then
   echo "A tree on an external APFS drive"
   X2="$SANDBOX/apfs"; mkdir "$X2"; hdiutil attach -quiet -nobrowse -mountpoint "$X2" "$SANDBOX/apfs.dmg"

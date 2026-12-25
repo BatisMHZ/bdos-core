@@ -37,7 +37,7 @@ set -euo pipefail
 LC_ALL=C
 export LC_ALL
 
-BDOS_VERSION="2.2.1"
+BDOS_VERSION="2.3.0"
 SCRIPT_NAME="$(basename "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -265,6 +265,8 @@ FULL=0
 SEARCH_WORDS=()
 SKIP_FOLDERS=()
 SKIP_TESTS=()
+KEEP_NAMES=0
+BOX="800_INBOX"
 SUGGESTION=""
 BECAUSE=""
 DRY_RUN=0
@@ -296,10 +298,14 @@ Start
                           With --apply: copy it. The source is only read, and every
                           copy is checked against its original.
                           --skip <folder> leaves one out; use it as often as needed.
+  collect <folder>        For a messy drive with several copies of everything: show how
+                          one copy of each file would be sorted in, with a clean name.
+                          Unsure: 800_INBOX/SORT. With --apply: copy. Only reads the drive.
 
 Every day
   status                  Everything at a glance: inbox, projects, rules, backup, space.
-  inbox                   Suggest a home for every file in the inbox.
+  inbox [folder]          Suggest a home for every file in the inbox, or in one of its
+                          folders, like SORT.
                           With --apply: ask about each one, and move what you approve.
   new-project "Name"      Create the next numbered project folder.
                           With --template basic, software, content or business: with
@@ -323,10 +329,11 @@ Care
 
 Options
   --target <path>         BDOS root. Default: ~/BDOS. Drive: /Volumes/FSM-BDOS
-  --apply                 setup, inbox, import, upgrade: actually do it.
+  --apply                 setup, inbox, collect, import, upgrade: actually do it.
   --brewfile <file>       setup: the list of apps. Default: Brewfile next to this script.
   --dry-run               install, new-project, archive, update-docs: only show.
   --list                  import, drive, duplicates, search: show every file instead of a summary.
+  --keep-names            collect: do not clean up names.
   --strict                verify: exit 4 if anything is out of place.
   --plain                 No colour or symbols (automatic in pipes and logs).
   --projects-file <file>  Use another project list.
@@ -354,6 +361,7 @@ while [ "$#" -gt 0 ]; do
     --list)          LIST_FILES=1; shift ;;
     --template)      need_value "$@"; TEMPLATE="$2"; shift 2 ;;
     --full)          FULL=1; shift ;;
+    --keep-names)    KEEP_NAMES=1; shift ;;
     --skip)          need_value "$@"; SKIP_FOLDERS[${#SKIP_FOLDERS[@]}]="${2%/}"; shift 2 ;;
     --brewfile)      need_value "$@"; BREWFILE="$2"; shift 2 ;;
     --plain)         PRETTY=0; PRETTY_ERR=0; shift ;;
@@ -362,7 +370,7 @@ while [ "$#" -gt 0 ]; do
     --force)         FORCE=1; shift ;;
     --version)       echo "$BDOS_VERSION"; exit 0 ;;
     --help|-h|help)  usage; exit 0 ;;
-    install|verify|status|save-projects|update-docs|upgrade|setup|inbox|duplicates|agents)
+    install|verify|status|save-projects|update-docs|upgrade|setup|duplicates|agents)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       COMMAND="$1"; shift ;;
     new-project)
@@ -387,6 +395,13 @@ while [ "$#" -gt 0 ]; do
     archive)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       need_value "$@"; COMMAND="archive"; ARCHIVE_ITEM="$2"; shift 2 ;;
+    inbox)
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
+      COMMAND="inbox"; shift
+      case "${1:-}" in ""|--*) ;; */*|.*) warn "ERROR: inbox takes the name of a folder in the inbox, like SORT."; exit 2 ;; *) BOX="800_INBOX/$1"; shift ;; esac ;;
+    collect)
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
+      need_value "$@"; COMMAND="collect"; IMPORT_SOURCE="$2"; shift 2 ;;
     import)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       need_value "$@"; COMMAND="import"; IMPORT_SOURCE="$2"; shift 2 ;;
@@ -399,8 +414,8 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$COMMAND" ] || COMMAND="install"
 
-if [ "$APPLY" -eq 1 ] && [ "$COMMAND" != "upgrade" ] && [ "$COMMAND" != "import" ] && [ "$COMMAND" != "setup" ] && [ "$COMMAND" != "inbox" ]; then
-  warn "ERROR: --apply only goes with setup, inbox, import and upgrade."
+if [ "$APPLY" -eq 1 ] && [ "$COMMAND" != "upgrade" ] && [ "$COMMAND" != "import" ] && [ "$COMMAND" != "setup" ] && [ "$COMMAND" != "inbox" ] && [ "$COMMAND" != "collect" ]; then
+  warn "ERROR: --apply only goes with setup, inbox, collect, import and upgrade."
   exit 2
 fi
 if [ "$DRY_RUN" -eq 1 ] && [ "$APPLY" -eq 1 ]; then
@@ -523,7 +538,7 @@ case "$COMMAND" in
       fi
     done
     # The folders this tool itself writes into.
-    for zone_path in 000_SYSTEM/030_CHANGELOG 600_FINANCE/650_TAX 800_INBOX/IMPORT_REVIEW 900_ARCHIVE/000_SYSTEM \
+    for zone_path in 000_SYSTEM/030_CHANGELOG 600_FINANCE/650_TAX 800_INBOX/IMPORT_REVIEW 800_INBOX/SORT 900_ARCHIVE/000_SYSTEM \
         900_ARCHIVE/000_SYSTEM/BDOS_DOCS "$V1_DOCS_ARCHIVE"; do
       if [ -L "$TARGET/$zone_path" ]; then
         warn "SAFETY ABORT: '$TARGET/$zone_path' is a link to another place. Nothing was changed."
@@ -733,7 +748,7 @@ take_lock() {
     # an inbox that is waiting for answers, can take hours: then five seconds.
     tries=$((tries + 1))
     if [ "$tries" -ge 50 ]; then
-      case "$(ps -p "${owner:-0}" -o command= 2>/dev/null || true)" in *" import "*|*" inbox"*|*" upgrade"*) break ;; esac
+      case "$(ps -p "${owner:-0}" -o command= 2>/dev/null || true)" in *" import "*|*" collect "*|*" inbox"*|*" upgrade"*) break ;; esac
     fi
     sleep 0.1
   done
@@ -2127,11 +2142,11 @@ inbox_dest_ok() { # a place inside a zone, but not the inbox itself
 }
 
 inbox_year() { # inbox_year <name> : from the name, or else the file's own date
-  local y
-  y="$(printf '%s' "$1" | sed -n 's/^\(.*[^0-9]\)\{0,1\}\(20[0-9][0-9]\)\([^0-9].*\)\{0,1\}$/\2/p')"
-  if [ -z "$y" ]; then y="$(printf '%s' "$1" | sed -n 's/^\(.*[^0-9]\)\{0,1\}\(20[0-9][0-9]\)[01][0-9][0-3][0-9]\([^0-9].*\)\{0,1\}$/\2/p')"; fi
+  local y n="${1##*/}"
+  y="$(printf '%s' "$n" | sed -n 's/^\(.*[^0-9]\)\{0,1\}\(20[0-9][0-9]\)\([^0-9].*\)\{0,1\}$/\2/p')"
+  if [ -z "$y" ]; then y="$(printf '%s' "$n" | sed -n 's/^\(.*[^0-9]\)\{0,1\}\(20[0-9][0-9]\)[01][0-9][0-3][0-9]\([^0-9].*\)\{0,1\}$/\2/p')"; fi
   if [ -z "$y" ]; then
-    if stat --version > /dev/null 2>&1; then y="$(date -r "$TARGET/800_INBOX/$1" +%Y)"; else y="$(stat -f %Sm -t %Y "$TARGET/800_INBOX/$1")"; fi
+    if stat --version > /dev/null 2>&1; then y="$(date -r "$TARGET/$BOX/$1" +%Y)"; else y="$(stat -f %Sm -t %Y "$TARGET/$BOX/$1")"; fi
   fi
   printf '%s' "$y"
 }
@@ -2150,10 +2165,10 @@ inbox_read_texts() {
       while IFS= read -r found; do
         # Directly in the inbox? Compared by the folder's name, because macOS
         # can write the path to the same folder in more than one way.
-        case "$found" in */800_INBOX/*) ;; *) continue ;; esac
-        case "${found##*/800_INBOX/}" in ""|*/*) continue ;; esac
-        printf '%s\t%s\t%s\n' "${found##*/}" "$dest" "$w"
-      done <<< "$(mdfind -onlyin "$TARGET/800_INBOX" "kMDItemTextContent == \"*$w*\"cd" 2>/dev/null || true)"
+        case "$found" in *"/$BOX/"*) found="${found##*"/$BOX/"}" ;; *) continue ;; esac
+        case "$found" in "") continue ;; */*) if [ "$BOX" = "800_INBOX" ]; then continue; fi ;; esac
+        printf '%s\t%s\t%s\n' "$found" "$dest" "$w"
+      done <<< "$(mdfind -onlyin "$TARGET/$BOX" "kMDItemTextContent == \"*$w*\"cd" 2>/dev/null || true)"
     done
   done < "$IMPORT_TMP/rules"
 }
@@ -2165,10 +2180,10 @@ inbox_read_one() {
   local name="$1" text words dest w
   local -a list
   case "$(plain_words "${name##*.}")" in pdf|txt|md|rtf|doc|docx|odt|pages|html|htm|eml) ;; *) return 0 ;; esac
-  if ! command -v mdimport > /dev/null 2>&1 || [ "$DIRECT_READS" -ge 50 ]; then return 0; fi
+  if ! command -v mdimport > /dev/null 2>&1 || { [ "$APPLY" -ne 1 ] && [ "$DIRECT_READS" -ge 50 ]; }; then return 0; fi
   if NAME_="$name" awk -F'\t' '$1 == ENVIRON["NAME_"] { found = 1 } END { exit !found }' "$IMPORT_TMP/texts"; then return 0; fi
   DIRECT_READS=$((DIRECT_READS + 1))
-  text="$(mdimport -t -d3 "$TARGET/800_INBOX/$name" 2>&1 | sed -n 's/^ *kMDItemTextContent = //p' | sed 's/\\n/ /g' || true)"
+  text="$(mdimport -t -d3 "$TARGET/$BOX/$name" 2>&1 | sed -n 's/^ *kMDItemTextContent = //p' | sed 's/\\n/ /g' || true)"
   if [ -z "$text" ]; then return 0; fi
   text="$(plain_words "$text")"
   while IFS='|' read -r words dest; do
@@ -2186,9 +2201,9 @@ inbox_suggest() {
   local name="$1" plain words dest w p short places
   local -a list
   SUGGESTION=""; BECAUSE="no rule fits"
-  if [ -L "$TARGET/800_INBOX/$name" ]; then BECAUSE="a link"; return 0; fi
-  case "$name" in IMPORT_REVIEW|FROM_*) BECAUSE="from an import, look inside"; return 0 ;; esac
-  plain="$(plain_words "$name")"
+  if [ -L "$TARGET/$BOX/$name" ]; then BECAUSE="a link"; return 0; fi
+  case "$name" in IMPORT_REVIEW|FROM_*|SORT) BECAUSE="look inside: ./$SCRIPT_NAME inbox $name"; return 0 ;; esac
+  plain="$(plain_words "${name##*/}")"
   while IFS='|' read -r words dest; do
     IFS=',' read -ra list <<< "$words"
     for w in "${list[@]}"; do
@@ -2204,7 +2219,7 @@ inbox_suggest() {
       case " $plain " in *" $short "*) SUGGESTION="$PROJECTS_ZONE/$p"; BECAUSE="name of the project"; break ;; esac
     done <<< "$(existing_project_folders)"
   fi
-  if [ -z "$SUGGESTION" ] && [ -f "$TARGET/800_INBOX/$name" ]; then
+  if [ -z "$SUGGESTION" ] && [ -f "$TARGET/$BOX/$name" ]; then
     case "$name" in
       *.[tT][tT][fF]|*.[oO][tT][fF]|*.[wW][oO][fF][fF]|*.[wW][oO][fF][fF]2) SUGGESTION="400_ASSETS/430_FONTS"; BECAUSE="a font" ;;
       *)
@@ -2222,7 +2237,7 @@ inbox_suggest() {
 }
 
 inbox_move() { # inbox_move <name> <destination folder> ; never replaces anything
-  local from="$TARGET/800_INBOX/$1" to="$2/$1"
+  local from="$TARGET/$BOX/$1" to="$2/${1##*/}"
   if path_has_link "$2"; then warn "  FAILED   $1: '$2' goes through a link"; return 1; fi
   if [ -e "$TARGET/$to" ] || [ -L "$TARGET/$to" ]; then
     if [ -f "$from" ] && cmp -s "$from" "$TARGET/$to"; then
@@ -2243,29 +2258,33 @@ inbox_move() { # inbox_move <name> <destination folder> ; never replaces anythin
     warn "  FAILED   $1: could not be moved safely (locked, or a drive without hard links)"
     return 1
   fi
-  log "  moved    800_INBOX/$1  ->  $to"
-  printf 'Moved: 800_INBOX/%s -> %s\n' "$1" "$to" >> "$IMPORT_TMP/moved"
+  log "  moved    $BOX/$1  ->  $to"
+  printf 'Moved: %s/%s -> %s\n' "$BOX" "$1" "$to" >> "$IMPORT_TMP/moved"
 }
 
 run_inbox() {
-  local name total=0 known=0 answer moved=0 asked
+  local name total=0 known=0 answer moved=0 asked last=""
+  local -a depth
 
   log "BDOS v$BDOS_VERSION - inbox"
   log "Target: $TARGET"
   log ""
-  if has_v1_layout || [ ! -d "$TARGET/800_INBOX" ]; then
-    warn "ERROR: no v2 inbox in '$TARGET'. Run ./$SCRIPT_NAME verify."
+  if has_v1_layout || [ ! -d "$TARGET/$BOX" ] || path_has_link "$BOX"; then
+    warn "ERROR: no folder $BOX in '$TARGET'."
     exit 1
   fi
+  # The inbox itself: what lies in it. One of its folders: every file inside.
+  depth=(-maxdepth 1)
+  if [ "$BOX" != "800_INBOX" ]; then depth=(-type f ! -path '*/.*'); fi
   IMPORT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/bdos_import.XXXXXX")"
   trap on_exit EXIT
   inbox_all_rules > "$IMPORT_TMP/rules"
   : > "$IMPORT_TMP/moved"
-  (cd "$TARGET/800_INBOX" && find . -mindepth 1 -maxdepth 1 ! -name '.*' ! -name '*[[:cntrl:]]*' | sed 's|^\./||' | sort) > "$IMPORT_TMP/items"
-  if [ -n "$(cd "$TARGET/800_INBOX" && find . -mindepth 1 -maxdepth 1 -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" | head -n 1)" ]; then
+  (cd "$TARGET/$BOX" && find . -mindepth 1 "${depth[@]}" ! -name '.*' ! -name '*[[:cntrl:]]*' | sed 's|^\./||' | sort) > "$IMPORT_TMP/items"
+  if [ -n "$(cd "$TARGET/$BOX" && find . -mindepth 1 "${depth[@]}" -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" | head -n 1)" ]; then
     log "  note     something here has a line break or tab in its name and is left out; rename it in Finder"
   fi
-  if [ ! -s "$IMPORT_TMP/items" ]; then log "Done. The inbox is empty."; return 0; fi
+  if [ ! -s "$IMPORT_TMP/items" ]; then if [ "$BOX" = "800_INBOX" ]; then log "Done. The inbox is empty."; else log "Done. ${BOX##*/} is empty."; fi; return 0; fi
   inbox_read_texts > "$IMPORT_TMP/texts"
 
   # The questions use standard input, so the list comes in on number 3.
@@ -2283,21 +2302,24 @@ run_inbox() {
     while :; do
       asked=$((asked + 1))
       if [ "$asked" -gt 3 ]; then log "    Left in the inbox."; break; fi
-      if [ -n "$SUGGESTION" ]; then printf '    Move it there? [y] yes  [Enter] leave it  [q] stop  or type another folder: '
-      else printf '    [Enter] leave it  [q] stop  or type a folder: '; fi
+      if [ -n "$SUGGESTION" ]; then printf '    Move it there? [y] yes  [Enter] leave it  [=] same as last  [q] stop  or type another folder: '
+      else printf '    [Enter] leave it  [=] same as last  [q] stop  or type a folder: '; fi
       if ! IFS= read -r answer; then answer="q"; fi
       if [ "$PRETTY" -ne 1 ] || [ ! -t 0 ]; then echo ""; fi
       answer="${answer%/}"
+      if [ "$answer" = "=" ] && [ -n "$last" ]; then answer="$last"; fi
       case "$answer" in
         "") break ;;
         q|Q) break 2 ;;
         y|Y|yes|j|J|ja)
           if [ -z "$SUGGESTION" ]; then log "    There is no suggestion; type a folder."; continue; fi
+          last="$SUGGESTION"
           if inbox_move "$name" "$SUGGESTION"; then moved=$((moved + 1)); fi
           break ;;
         *)
           answer="${answer#"$TARGET/"}"
           if inbox_dest_ok "$answer" && [ -d "$TARGET/$answer" ]; then
+            last="$answer"
             if inbox_move "$name" "$answer"; then moved=$((moved + 1)); fi
             break
           fi
@@ -2309,7 +2331,7 @@ run_inbox() {
   log ""
   if [ "$APPLY" -ne 1 ]; then
     log "$total item(s), a suggestion for $known. Nothing was moved."
-    log "Decide one by one:  ./$SCRIPT_NAME inbox --apply"
+    log "Decide one by one:  ./$SCRIPT_NAME inbox$(printf '%s' "${BOX#800_INBOX}" | tr / ' ') --apply"
     log "Your own rules:     $INBOX_RULES_FILE, lines like  telekom,vodafone|300_PERSONAL/330_HOME"
     return 0
   fi
@@ -2824,8 +2846,7 @@ resolve_source() { # checks IMPORT_SOURCE and makes it the real place
 }
 
 run_import() {
-  local need free total taken links skipped bad_names unreadable special
-  local from to manifest old final_bad clashes
+  local total taken links skipped bad_names unreadable special from to clashes
 
   resolve_source
   if ! looks_like_bdos_root || has_v1_layout; then
@@ -2919,6 +2940,19 @@ run_import() {
 
   cut -f 1 "$IMPORT_TMP/files" > "$IMPORT_TMP/names.all"
   import_sizes "$IMPORT_SOURCE" "$IMPORT_TMP/names.all" > "$IMPORT_TMP/sizes"
+  : > "$IMPORT_TMP/extra"
+  import_finish
+}
+
+# The second half of import and collect: from the finished lists in IMPORT_TMP
+# (files, new, taken, links, dirs, sizes ...) to the checked copies.
+import_finish() {
+  local need free from to manifest old final_bad total skipped bad_names unreadable
+  total="$(count_lines < "$IMPORT_TMP/files")"
+  skipped="$(count_lines < "$IMPORT_TMP/skip")"
+  bad_names="$(grep -c '^\./' "$IMPORT_TMP/names" || true)"
+  unreadable="$(count_lines < "$IMPORT_TMP/unreadable")"
+
   need="$(awk -F'\t' 'FILENAME == ARGV[1] { z[$2] = $1; next } { s += z[$1] } END { printf "%.0f", s / 1024 }' "$IMPORT_TMP/sizes" "$IMPORT_TMP/new")"
   free="$(df -Pk "$TARGET" | awk 'NR == 2 { print $4 }')"
   log "Space needed: $((need / 1024)) MB. Free: $((free / 1024)) MB."
@@ -2930,7 +2964,7 @@ run_import() {
     log ""
     log "See every file:  add --list"
     if [ "$total" -gt 100000 ]; then log "That is a lot of files. Leave a folder out with, for example: --skip node_modules"; fi
-    if [ -s "$IMPORT_TMP/skipped" ]; then log "Copy it:         the same command again, with --apply at the end"
+    if [ -s "$IMPORT_TMP/skipped" ] || [ "$COMMAND" = "collect" ]; then log "Copy it:         the same command again, with --apply at the end"
     else log "Copy it:         ./$SCRIPT_NAME import \"$IMPORT_SOURCE\" --target \"$TARGET\" --apply"; fi
     return 0
   fi
@@ -2967,10 +3001,10 @@ run_import() {
     warn "Changed or gone since it was copied:"
     awk -F'\t' '$1 == "MISSING" { print "  " $4 }' "$IMPORT_TMP/journal" >&2
   fi
-  import_folder_details
+  if [ "$COMMAND" = "import" ]; then import_folder_details; fi
   {
     printf 'result\tsha256\tsource\tdestination\n'
-    cat "$IMPORT_TMP/journal"
+    cat "$IMPORT_TMP/journal" "$IMPORT_TMP/extra"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (Git repository differs)${TAB}-${TAB}/" "$IMPORT_TMP/skip"
     sed -e "s/\$/${TAB}-/" -e "s/^/left out by --skip${TAB}-${TAB}/" "$IMPORT_TMP/skipped"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (socket, pipe or device)${TAB}-${TAB}/" "$IMPORT_TMP/special"
@@ -2997,6 +3031,240 @@ run_import() {
     exit 5
   fi
   log "Every copy matches its original. The source was not changed."
+}
+
+# ---------------------------------------------------------------------------
+# collect: one copy of each file from a messy drive
+# ---------------------------------------------------------------------------
+# Checksums are kept between plan and copy, because reading a whole drive takes
+# long. A line only counts while size and date of the file are the same, and
+# every copy is still compared with its original.
+collect_cache() {
+  local dir="$HOME/.cache/bdos"
+  if [ "$(uname)" = "Darwin" ]; then dir="$HOME/Library/Caches/BDOS"; fi
+  mkdir -p "$dir" 2>/dev/null && chmod 700 "$dir" 2>/dev/null
+  printf '%s/checksums.tsv' "$dir"
+}
+
+collect_read_batch() { # checksums for one batch, saved at once
+  if [ ! -s "$IMPORT_TMP/batch" ]; then return 0; fi
+  cut -f 2 "$IMPORT_TMP/batch" > "$IMPORT_TMP/h.list"
+  import_hashes "$READ_ROOT" "$IMPORT_TMP/h.list" > "$IMPORT_TMP/h.now"
+  if [ "$READ_ROOT" = "$IMPORT_SOURCE" ]; then import_check_source; fi
+  ROOT_="$READ_ROOT" awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { f[$3] = $1 OFS $2; next } ($2 in f) { print ENVIRON["ROOT_"] "/" $2, f[$2], $1 }' \
+    "$READ_FACTS" "$IMPORT_TMP/h.now" >> "$CACHE" 2>/dev/null || true
+  cat "$IMPORT_TMP/h.now" >> "$READ_OUT"
+  : > "$IMPORT_TMP/batch"
+}
+
+collect_checksums() { # collect_checksums <root> <facts> <list> <output>
+  READ_ROOT="$1"; READ_FACTS="$2"; READ_OUT="$4"
+  ROOT_="$1" awk -F'\t' -v OFS='\t' -v have="$4" -v todo="$IMPORT_TMP/toread" '
+    FILENAME == ARGV[1] { c[$1] = $2 OFS $3; h[$1] = $4; next }
+    FILENAME == ARGV[2] { f[$3] = $1 OFS $2; next }
+    { p = ENVIRON["ROOT_"] "/" $0; if ((p in c) && c[p] == f[$0]) print h[p], $0 > have; else print $0, "-" > todo }
+  ' "$CACHE" "$2" "$3"
+  awk -F'\t' -v OFS='\t' '{ print $1, $3 }' "$2" > "$IMPORT_TMP/sizes"
+  touch "$IMPORT_TMP/toread" "$4"
+  import_in_batches "$IMPORT_TMP/toread" collect_read_batch "read"
+  rm -f "$IMPORT_TMP/toread"
+}
+
+run_collect() {
+  local all copies empty units renamed
+
+  resolve_source
+  if ! looks_like_bdos_root || has_v1_layout; then
+    warn "ERROR: '$TARGET' is not a BDOS v2 tree. Run ./$SCRIPT_NAME --target \"$TARGET\" first."
+    exit 1
+  fi
+  scratch
+  CACHE="$(collect_cache)"
+  if ! touch "$CACHE" 2>/dev/null; then CACHE="$IMPORT_TMP/cache"; : > "$CACHE"; fi
+  if [ "$APPLY" -eq 1 ]; then log "BDOS v$BDOS_VERSION - collect"; else log "BDOS v$BDOS_VERSION - collect (plan only: nothing is copied)"; fi
+  log "From:   $IMPORT_SOURCE (only read, never changed)"
+  log "Target: $TARGET"
+  log ""
+  log "Looking through the files. With many of them this takes a few minutes."
+  import_skips
+  : > "$IMPORT_TMP/links"; : > "$IMPORT_TMP/dirs"; : > "$IMPORT_TMP/special"; : > "$IMPORT_TMP/worktrees"
+  (cd "$IMPORT_SOURCE" && find . -mindepth 1 ${SKIP_TESTS[@]+"${SKIP_TESTS[@]}"} -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" ! -path '*/.*' ! -path '*/node_modules/*' -print 2>/dev/null) \
+    | tr '\r\t' '??' > "$IMPORT_TMP/names" || true
+
+  # Software projects and app packages only make sense as a whole. Sorting
+  # their files one by one would destroy them, so they are left and listed.
+  {
+    import_find -type d -name node_modules -prune -o \( -name .git -o -name package.json -o -name pyproject.toml -o -name Cargo.toml -o -name '*.xcodeproj' \) | sed -n 's|/[^/]*$||p'
+    import_find -type d \( -name '*.app' -o -name '*.photoslibrary' -o -name '*.musiclibrary' -o -name '*.imovielibrary' -o -name '*.fcpbundle' \
+      -o -name '*.logicx' -o -name '*.band' -o -name '*.framework' -o -name '*.bundle' -o -name '*.sparsebundle' -o -name '*.backupdb' \)
+  } | sort -u | awk '
+    # Keep the topmost only.
+    { n = split($0, a, "/"); p = ""; for (i = 1; i < n; i++) { p = p (i > 1 ? "/" : "") a[i]; if (p in u) next } u[$0] = 1; print }' > "$IMPORT_TMP/units"
+  import_find -type f | awk '
+    FILENAME == ARGV[1] { u[$0] = 1; next }
+    {
+      n = split($0, a, "/"); p = ""
+      for (i = 1; i <= n; i++) {
+        if (substr(a[i], 1, 1) == "." || (i < n && (a[i] == "node_modules" || a[i] == "Library"))) next
+        p = p (i > 1 ? "/" : "") a[i]
+        if (i < n && (p in u)) next
+      }
+      print
+    }' "$IMPORT_TMP/units" - > "$IMPORT_TMP/found"
+  file_facts "$IMPORT_SOURCE" "$IMPORT_TMP/found" > "$IMPORT_TMP/src.facts"
+  tree_files > "$IMPORT_TMP/here"
+  file_facts "$TARGET" "$IMPORT_TMP/here" > "$IMPORT_TMP/here.facts"
+
+  # Only files of equal size can be copies of each other.
+  cat "$IMPORT_TMP/src.facts" "$IMPORT_TMP/here.facts" | cut -f 1 | sort | uniq -d > "$IMPORT_TMP/samesize"
+  awk -F'\t' 'FILENAME == ARGV[1] { n[$1] = 1; next } $1 > 0 && ($1 in n) { print $3 }' "$IMPORT_TMP/samesize" "$IMPORT_TMP/src.facts" > "$IMPORT_TMP/read.src"
+  awk -F'\t' 'FILENAME == ARGV[1] { n[$1] = 1; next } $1 > 0 && ($1 in n) { print $3 }' "$IMPORT_TMP/samesize" "$IMPORT_TMP/here.facts" > "$IMPORT_TMP/read.here"
+  log "Comparing $(count_lines < "$IMPORT_TMP/read.src") files of equal size. The first time this reads them completely; it can be interrupted."
+  IMPORT_TICK=$SECONDS
+  collect_checksums "$IMPORT_SOURCE" "$IMPORT_TMP/src.facts" "$IMPORT_TMP/read.src" "$IMPORT_TMP/hash.src"
+  collect_checksums "$TARGET" "$IMPORT_TMP/here.facts" "$IMPORT_TMP/read.here" "$IMPORT_TMP/hash.here"
+
+  # Of equal files keep the one with the cleanest name, then not from a backup
+  # folder, then the oldest, then the shortest path.
+  awk -F'\t' -v OFS='\t' '
+    FILENAME == ARGV[1] { h[$2] = $1; next }
+    $1 == 0 { print "empty", "-", "0", $3; next }
+    {
+      name = tolower($3); path = name; sub(/.*\//, "", name)
+      bad = (name ~ /(copy|kopie|copia)|\([0-9]+\)|[ _-][0-9]\.[a-z0-9]+$/) ? 1 : 0
+      old = (path ~ /backup|trash|papierkorb|old files|sicherung|\/old\//) ? 1 : 0
+      print (($3 in h) ? h[$3] : "single:" $3), bad old, sprintf("%015d", $2), sprintf("%05d", length($3)), $3
+    }' "$IMPORT_TMP/hash.src" "$IMPORT_TMP/src.facts" | sort > "$IMPORT_TMP/ranked"
+  awk -F'\t' -v OFS='\t' -v extra="$IMPORT_TMP/extra" '
+    FILENAME == ARGV[1] { if (!($1 in here)) here[$1] = $2; next }
+    $1 == "empty" { print "empty, left on the source", "-", $4, "-" > extra; next }
+    ($1 in here) { print "already here", $1, $5, here[$1] > extra; next }
+    $1 == last { print "copy of the same file, left on the source", $1, $5, kept > extra; next }
+    { last = $1; kept = $5; print $5 }' "$IMPORT_TMP/hash.here" "$IMPORT_TMP/ranked" > "$IMPORT_TMP/keep"
+  touch "$IMPORT_TMP/extra"
+
+  inbox_all_rules > "$IMPORT_TMP/rules"
+  existing_project_folders > "$IMPORT_TMP/projects"
+  { while IFS='|' read -r all copies; do case "$copies" in ""|INBOX|PROJECT:*|800_INBOX*) ;; *) echo "$all|$copies" ;; esac; done <<< "$UPGRADE_SPEC"
+    while IFS= read -r all; do case "$all" in 800_INBOX|900_ARCHIVE) ;; *) echo "$all|$all" ;; esac; done <<< "$(zone_names)"; } > "$IMPORT_TMP/zonemap"
+  sort "$IMPORT_TMP/keep" | awk -v keep="$KEEP_NAMES" -f <(collect_sorter) \
+    "$IMPORT_TMP/rules" "$IMPORT_TMP/projects" "$IMPORT_TMP/zonemap" "$IMPORT_TMP/src.facts" "$IMPORT_TMP/here" - > "$IMPORT_TMP/files"
+  cut -f 1,2 "$IMPORT_TMP/files" > "$IMPORT_TMP/new"; : > "$IMPORT_TMP/taken"
+  awk -F'\t' -v OFS='\t' '{ print $1, $3 }' "$IMPORT_TMP/src.facts" > "$IMPORT_TMP/sizes"
+
+  all="$(count_lines < "$IMPORT_TMP/found")"
+  copies="$(grep -c '^copy of' "$IMPORT_TMP/extra" || true)"
+  empty="$(grep -c '^empty' "$IMPORT_TMP/extra" || true)"
+  units="$(count_lines < "$IMPORT_TMP/units")"
+  log ""
+  if [ "$LIST_FILES" -eq 1 ]; then
+    awk -F'\t' '{ print "  " $1 "  ->  " $2 "  (" $3 ")" }' "$IMPORT_TMP/files" | log_lines
+  else
+    awk -F'\t' '{ d = $2; n = split(d, a, "/"); print (n > 2 ? a[1] "/" a[2] : a[1]) (a[2] == "SORT" && n > 3 ? "/" a[3] : "") }' "$IMPORT_TMP/files" \
+      | sort | uniq -c | awk '{ c = $1; sub(/^ *[0-9]+ /, ""); printf "  %7d  ->  %s\n", c, $0 }' | log_lines
+    renamed="$(awk -F'\t' '{ a = $1; b = $2; sub(/.*\//, "", a); sub(/.*\//, "", b); if (a != b) print "  " a "  ->  " b }' "$IMPORT_TMP/files" | tee "$IMPORT_TMP/renamed" | count_lines)"
+    if [ "$renamed" -gt 0 ]; then log ""; log "$renamed cleaner name(s), for example"; head -n 5 "$IMPORT_TMP/renamed" | log_lines; fi
+  fi
+  log ""
+  log "$all file(s) looked at: $(count_lines < "$IMPORT_TMP/files") to copy, $copies extra copies, $(grep -c '^already here' "$IMPORT_TMP/extra" || true) already here, $empty empty."
+  if [ "$units" -gt 0 ]; then
+    log "Software projects and app packages, not taken apart but left on the source ($units):"
+    sed 's/^/  /' "$IMPORT_TMP/units" > "$IMPORT_TMP/units.show"; show_some "$IMPORT_TMP/units.show" 15
+    sed -e "s/\$/${TAB}-/" -e "s/^/left as a whole on the source${TAB}-${TAB}/" "$IMPORT_TMP/units" >> "$IMPORT_TMP/extra"
+  fi
+  log "Hidden files, node_modules and Library folders are left out."
+  if [ -s "$IMPORT_TMP/skipped" ]; then log "Left out, as you asked:"; sed -e 's/^/  /' "$IMPORT_TMP/skipped"; fi
+  import_warn_logins
+  if [ -s "$IMPORT_TMP/names" ]; then warn "NOT collected, the name contains a line break or tab (rename it first):"; sed -e 's/^/  /' "$IMPORT_TMP/names" >&2; fi
+  if [ -s "$IMPORT_TMP/unreadable" ]; then warn "NOT collected, could not be read:"; sed -e 's/^/  /' "$IMPORT_TMP/unreadable" >&2; fi
+  if [ ! -s "$IMPORT_TMP/files" ] && [ ! -s "$IMPORT_TMP/unreadable" ] && [ ! -s "$IMPORT_TMP/names" ]; then log "Done. There is nothing new to copy."; return 0; fi
+  import_finish
+  if [ "$APPLY" -eq 1 ]; then log "Decide about the unsure ones: ./$SCRIPT_NAME inbox SORT --apply"; fi
+}
+
+# Decides where a file goes and what it is called. Input: rules, projects, old
+# and new folder map, facts, names already here, then the files themselves.
+# Output: source TAB destination TAB reason.
+collect_sorter() {
+  cat <<'AWK'
+function plain(t) { t = tolower(t); gsub(/[_.-]/, " ", t); gsub(/ +/, " ", t); return t }
+function by_rule(t,   i, j, n, w) {
+  for (i = 1; i <= rules; i++) { n = split(words[i], w, ","); for (j = 1; j <= n; j++) { gsub(/^ | $/, "", w[j]); if (w[j] != "" && index(t, w[j])) { why = w[j]; return dests[i] } } }
+  return ""
+}
+function by_project(t,   i) { for (i = 1; i <= projects; i++) if (index(" " t " ", " " short[i] " ")) return "200_PROJECTS/" project[i]; return "" }
+function real_date(y, m, d) { return (y >= 1950 && y <= 2099 && m >= 1 && m <= 12 && d >= 1 && d <= 31) }
+# Finds a date in the name; sets date, and rest to the name without it.
+function find_date(t,   s, y, m, d, before, after) {
+  date = ""; rest = t
+  if (match(t, /[12][0-9][0-9][0-9][-_. ][0-9][0-9][-_. ][0-9][0-9]/)) { s = substr(t, RSTART, 10); y = substr(s, 1, 4); m = substr(s, 6, 2); d = substr(s, 9, 2); len = 10 }
+  else if (match(t, /[0-9][0-9][-_. ][0-9][0-9][-_. ][12][0-9][0-9][0-9]/)) { s = substr(t, RSTART, 10); d = substr(s, 1, 2); m = substr(s, 4, 2); y = substr(s, 7, 4); len = 10 }
+  else if (match(t, /[12][0-9][0-9][0-9][01][0-9][0-3][0-9]/)) { s = substr(t, RSTART, 8); y = substr(s, 1, 4); m = substr(s, 5, 2); d = substr(s, 7, 2); len = 8 }
+  else return
+  before = substr(t, 1, RSTART - 1); after = substr(t, RSTART + len)
+  # Part of a longer number, such as a customer number, is not a date.
+  if (before ~ /[0-9]$/ || after ~ /^[0-9]/ || !real_date(y + 0, m + 0, d + 0)) return
+  date = y "-" m "-" d; rest = before " " after
+}
+function clean(name,   ext, stem, was) {
+  ext = ""; stem = name
+  if (match(name, /\.[A-Za-z0-9]+$/) && RSTART > 1) { ext = tolower(substr(name, RSTART)); stem = substr(name, 1, RSTART - 1) }
+  do { was = stem
+    sub(/ *\([0-9]+\)$/, "", stem)
+    sub(/[ _-]+([Cc][Oo][Pp][Yy]|[Kk][Oo][Pp][Ii][Ee]|[Cc][Oo][Pp][Ii][Aa])([ _-]*[0-9]+)?$/, "", stem)
+  } while (stem != was && stem != "")
+  sub(/^([Cc]opy of|[Kk]opie von) +/, "", stem)
+  find_date(stem); stem = rest
+  gsub(/[ ]+/, "-", stem); gsub(/--+/, "-", stem); gsub(/_-|-_/, "_", stem); gsub(/__+/, "_", stem); gsub(/^[-_.]+|[-_.]+$/, "", stem)
+  if (date != "") stem = (stem == "" ? date : date "_" stem)
+  return stem == "" ? name : stem ext
+}
+function kind(name) {
+  name = tolower(name)
+  if (name ~ /\.(jpe?g|png|heic|heif|gif|tiff?|bmp|webp|raw|cr2|cr3|nef|arw|dng|svg|psd)$/) return "PICTURES"
+  if (name ~ /\.(mov|mp4|m4v|avi|mkv|mts|webm|wmv)$/) return "VIDEO"
+  if (name ~ /\.(mp3|m4a|wav|aiff?|flac|aac|ogg)$/) return "AUDIO"
+  if (name ~ /\.(pdf|docx?|pages|rtf|odt|txt|md|xlsx?|numbers|csv|pptx?|key|eml|html?)$/) return "DOCUMENTS"
+  return "OTHER"
+}
+function free_name(dir, name,   n, stem, ext, try) {
+  try = name; stem = name; ext = ""; n = 1
+  if (match(name, /\.[A-Za-z0-9]+$/) && RSTART > 1) { ext = substr(name, RSTART); stem = substr(name, 1, RSTART - 1) }
+  while (tolower(dir "/" try) in used) { n++; try = stem sprintf("_v%02d", n) ext }
+  used[tolower(dir "/" try)] = 1
+  return dir "/" try
+}
+FILENAME == ARGV[1] { i = index($0, "|"); rules++; words[rules] = substr($0, 1, i - 1); dests[rules] = substr($0, i + 1); next }
+FILENAME == ARGV[2] { if ($0 != "") { t = $0; sub(/^[0-9]+_/, "", t); t = plain(t); if (length(t) > 3) { projects++; project[projects] = $0; short[projects] = t } } next }
+FILENAME == ARGV[3] { i = index($0, "|"); zone[substr($0, 1, i - 1)] = substr($0, i + 1); next }
+FILENAME == ARGV[4] { split($0, f, "\t"); p = substr($0, length(f[1]) + length(f[2]) + 3); year[p] = 1970 + int(f[2] / 31556952); next }
+FILENAME == ARGV[5] { used[tolower($0)] = 1; next }
+{
+  n = split($0, a, "/"); name = a[n]; dest = ""; reason = ""; as_is = 0
+  # Already sorted in an older BDOS? Then keep that place.
+  for (i = 1; i < n && dest == ""; i++) {
+    two = a[i] "/" a[i + 1]
+    if (i + 1 < n && (two in zone)) { dest = zone[two]; k = i + 2 }
+    else if (a[i] in zone) { dest = zone[a[i]]; k = i + 1 }
+    if (dest != "") { for (; k < n; k++) dest = dest "/" a[k]; reason = "from an older BDOS"; as_is = 1 }
+  }
+  if (dest == "") { dest = by_rule(plain(name)); if (dest != "") reason = "name: " why }
+  if (dest == "") { dest = by_project(plain(name)); if (dest != "") reason = "name of the project" }
+  for (i = n - 1; i >= 1 && dest == ""; i--) {
+    dest = by_rule(plain(a[i])); if (dest != "") { reason = "folder: " a[i]; break }
+    dest = by_project(plain(a[i])); if (dest != "") { reason = "folder of the project"; for (k = i + 1; k < n; k++) dest = dest "/" a[k]; as_is = 1 }
+  }
+  if (dest == "" && tolower(name) ~ /\.(ttf|otf|woff2?)$/) { dest = "400_ASSETS/430_FONTS"; reason = "a font"; as_is = 1 }
+  if (dest == "") { dest = "800_INBOX/SORT/" kind(name); reason = "unsure"; as_is = 1 }
+  if (index(dest, "@YEAR")) {
+    find_date(name); y = (date != "" ? substr(date, 1, 4) : "")
+    if (y == "" && match(" " name " ", /[^0-9]20[0-9][0-9][^0-9]/)) y = substr(" " name " ", RSTART + 1, 4)
+    if (y == "") y = year[$0]
+    gsub(/@YEAR/, y, dest)
+  }
+  print $0 "\t" free_name(dest, (as_is || keep) ? name : clean(name)) "\t" reason
+}
+AWK
 }
 
 import_drop_sidecars() { # leave out ._name where name itself exists
@@ -3271,7 +3539,7 @@ run_agents() {
 
 case "$COMMAND" in
   install|new-project|template|archive|save-projects|update-docs) take_lock ;;
-  import|upgrade|inbox) if [ "$APPLY" -eq 1 ]; then take_lock; fi ;;
+  import|collect|upgrade|inbox) if [ "$APPLY" -eq 1 ]; then take_lock; fi ;;
 esac
 case "$COMMAND" in
   setup)         run_setup ;;
@@ -3288,6 +3556,7 @@ case "$COMMAND" in
   search)        run_search ;;
   agents)        run_agents ;;
   inbox)         run_inbox ;;
+  collect)       run_collect ;;
   import)        run_import ;;
   upgrade)       run_upgrade ;;
 esac

@@ -93,6 +93,7 @@ The same rules are written into `README.md` at the BDOS root on install, and the
 | | `./bdos.sh setup --apply` | Install the apps in your `Brewfile` |
 | | `./bdos.sh` | Build the tree, or repair it |
 | | `./bdos.sh import <folder>` | Show how a drive or old BDOS would be copied in (`--list` for every file) |
+| | `./bdos.sh collect <folder>` | One copy of each file from a messy drive, sorted and renamed (`--apply` to copy) |
 | | `./bdos.sh import <folder> --apply` | Copy it and compare checksums |
 | **Every day** | `./bdos.sh status` | Everything at a glance: inbox, projects, rules, backup, drive, space |
 | | `./bdos.sh inbox` | Suggest a home for every file in the inbox |
@@ -135,6 +136,25 @@ Add `--target /Volumes/FSM-BDOS` to work on a tree on an external APFS drive; it
 
 > [!TIP]
 > Tested on Linux with 10,000 files in 500 folders, 100 name clashes and one 5 GB file: 91 seconds after a forced stop, 51 seconds when repeated. A Mac with an external drive will differ. Try it yourself with `./test_large.sh`.
+
+## Collect from a messy drive
+
+An old drive with four or five copies of everything:
+
+```bash
+./bdos.sh collect /Volumes/OLDDRIVE
+```
+
+That shows a plan; `--apply` copies. The drive is only read.
+
+- **One copy of each file.** Files are compared by content, not by name. Of equal files the one with the cleanest name wins. What is already in BDOS, under any name and in any folder, is not copied again.
+- **Sorted** by the words in its name, then by the folder it was in, with the same rules as the inbox. Files from an older BDOS keep their place.
+- **Cleaner names:** `Rechnung Telekom 01.03.2025 (1).pdf` becomes `2025-03-01_Rechnung-Telekom.pdf`. `--keep-names` switches that off. Two different files with one name become `name` and `name_v02`.
+- **Unsure?** It goes to `800_INBOX/SORT`, with its name unchanged. `./bdos.sh inbox SORT --apply` then asks about each one; `=` means "same folder as the last one".
+- **Software projects and apps** are listed but not taken apart. Copy those as a whole.
+- The manifest in `000_SYSTEM/030_CHANGELOG` lists every file: copied, or a copy of which other file.
+
+Comparing means reading, so the first plan of a full drive can take hours. It can be interrupted: checksums are kept in `~/Library/Caches/BDOS`, and the next run continues there.
 
 ## Inbox
 
