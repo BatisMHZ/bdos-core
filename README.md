@@ -151,7 +151,7 @@ That shows a plan; `--apply` copies. The drive is only read.
 - **Sorted** by the words in its name, then by the folder it was in, with the same rules as the inbox. Files from an older BDOS keep their place.
 - **Cleaner names:** `Rechnung Telekom 01.03.2025 (1).pdf` becomes `2025-03-01_Rechnung-Telekom.pdf`. `--keep-names` switches that off. Two different files with one name become `name` and `name_v02`.
 - **Unsure?** It goes to `800_INBOX/SORT`, with its name unchanged. `./bdos.sh inbox SORT --apply` then asks about each one; `=` means "same folder as the last one".
-- **Software projects and apps** are listed but not taken apart. Copy those as a whole.
+- **Software projects, apps and the system folder of an older BDOS** are listed but not taken apart. Copy what you need of those as a whole.
 - The manifest in `000_SYSTEM/030_CHANGELOG` lists every file: copied, or a copy of which other file.
 
 Comparing means reading, so the first plan of a full drive can take hours. It can be interrupted: checksums are kept in `~/Library/Caches/BDOS`, and the next run continues there.

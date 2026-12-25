@@ -980,13 +980,15 @@ cp "$CS/Desktop/Rechnung Telekom 01.03.2025.pdf" "$CS/Desktop/Rechnung Telekom 0
 echo nvi > "$CS/Desktop/same size.pdf"; echo s1 > "$CS/Rechnungen/alt/Strom 2024.pdf"; echo i1 > "$CS/Fotos/IMG_1.JPG"; echo i2 > "$CS/Desktop/IMG_1.jpg"; echo sc > "$CS/Desktop/scan 0001.pdf"
 echo rr > "$CS/SSD/600_FINANCE/04_RECEIPTS/2024/bon 1.pdf"; echo hh > "$CS/SSD/001_PERSONAL/02_HEALTH/Größe.pdf"; echo d > "$CS/Garden Plan/design/logo.png"; echo no > "$CS/Desktop/Rechnung Kunde 1202503011.pdf"
 echo '{}' > "$CS/code/app/package.json"; echo s > "$CS/code/app/src/i.ts"; echo n > "$CS/code/app/node_modules/x/i.js"; echo h > "$CS/.hidden/h"; echo z > "$CS/My.app/Contents/z"; : > "$CS/Desktop/empty.txt"; echo sk > "$CS/skipme/s.pdf"
+mkdir -p "$CS/old/000_SYSTEM/010_RULES"; echo "x|600_FINANCE" > "$CS/old/000_SYSTEM/010_RULES/INBOX_RULES.txt"; echo "{ }" > "$CS/Desktop/package.json"
 col() { "$TR" collect "$CS" --skip skipme --target "$CT" --plain "$@"; }
 snapshot "$CT" > "$SANDBOX/k1"; find "$CS" -exec ls -ldn {} + > "$SANDBOX/k3"
 expect_exit 0 "plan" col --list; snapshot "$CT" > "$SANDBOX/k2"; check "copies nothing" cmp -s "$SANDBOX/k1" "$SANDBOX/k2"
-says "three extra copies found" "10 to copy, 3 extra copies, 0 already here, 1 empty."
-says "projects and apps are not taken apart" "  code/app"
+says "three extra copies found" "11 to copy, 3 extra copies, 0 already here, 1 empty."
+says "projects and apps are not taken apart" "  code/app  (2 files)"
+says "nor is an old BDOS system folder" "  old/000_SYSTEM  (1 files)"
 expect_exit 0 "copy" col --apply
-says "all of it checked" "10 copied, 0 already here, 0 to review, 0 failed, 0 checksum mismatch(es)."
+says "all of it checked" "11 copied, 0 already here, 0 to review, 0 failed, 0 checksum mismatch(es)."
 at() { check "$1" test "$(cat "$CT/$2" 2>/dev/null)" = "$3"; }
 at "invoice: clean name with its date in front" "600_FINANCE/620_INVOICES/2025/2025-03-01_Rechnung-Telekom.pdf" inv
 check "only one of the four" test "$(grep -rlx inv "$CT" | wc -l)" -eq 1
@@ -1013,7 +1015,7 @@ CT="$SANDBOX/collected3"; "$TR" --target "$CT" > /dev/null 2>&1; rm -rf "$HOME/.
 { echo '#!/bin/bash'; echo "echo x >> '$SANDBOX/killat/n'"; echo "if [ \"\$(wc -l < '$SANDBOX/killat/n')\" -eq 4 ]; then kill -9 \"\$(readlink '$CT/.bdos-lock')\"; exit 1; fi"; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/killat/cp"; chmod +x "$SANDBOX/killat/cp"
 (PATH="$SANDBOX/killat:$PATH" col --apply) > /dev/null 2>&1
 check "killed while copying" test -L "$CT/.bdos-lock"
-expect_exit 0 "again" col --apply; check "every different file once" test "$(find "$CT" -type f ! -path '*/000_SYSTEM/*' -mindepth 2 -exec cat {} + | sort | uniq -d | wc -l)" -eq 0 -a "$(find "$CT" -mindepth 2 -type f ! -path '*/000_SYSTEM/*' | wc -l)" -eq 11
+expect_exit 0 "again" col --apply; check "every different file once" test "$(find "$CT" -type f ! -path '*/000_SYSTEM/*' -mindepth 2 -exec cat {} + | sort | uniq -d | wc -l)" -eq 0 -a "$(find "$CT" -mindepth 2 -type f ! -path '*/000_SYSTEM/*' | wc -l)" -eq 12
 
 if [ "$(uname)" = "Darwin" ] && hdiutil create -quiet -size 80m -fs APFS -volname BDOSAPFS "$SANDBOX/apfs.dmg" > /dev/null 2>&1; then
   echo "A tree on an external APFS drive"

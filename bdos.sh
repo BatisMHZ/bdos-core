@@ -3093,24 +3093,28 @@ run_collect() {
 
   # Software projects and app packages only make sense as a whole. Sorting
   # their files one by one would destroy them, so they are left and listed.
+  # So is the system folder of an older BDOS: its rules must not become active
+  # here. A stray package.json does not turn the Desktop into a project.
   {
     import_find -type d -name node_modules -prune -o \( -name .git -o -name package.json -o -name pyproject.toml -o -name Cargo.toml -o -name '*.xcodeproj' \) | sed -n 's|/[^/]*$||p'
     import_find -type d \( -name '*.app' -o -name '*.photoslibrary' -o -name '*.musiclibrary' -o -name '*.imovielibrary' -o -name '*.fcpbundle' \
-      -o -name '*.logicx' -o -name '*.band' -o -name '*.framework' -o -name '*.bundle' -o -name '*.sparsebundle' -o -name '*.backupdb' \)
+      -o -name 000_SYSTEM -o -name '*.logicx' -o -name '*.band' -o -name '*.framework' -o -name '*.bundle' -o -name '*.sparsebundle' -o -name '*.backupdb' \)
   } | sort -u | awk '
     # Keep the topmost only.
+    tolower($0) ~ /(^|\/)(desktop|schreibtisch|downloads|documents|dokumente|pictures|bilder|movies|filme|music|musik)$/ { next }
     { n = split($0, a, "/"); p = ""; for (i = 1; i < n; i++) { p = p (i > 1 ? "/" : "") a[i]; if (p in u) next } u[$0] = 1; print }' > "$IMPORT_TMP/units"
-  import_find -type f | awk '
-    FILENAME == ARGV[1] { u[$0] = 1; next }
+  import_find -type f | awk -v inside="$IMPORT_TMP/units.count" '
+    FILENAME == ARGV[1] { u[$0] = 1; c[$0] = 0; next }
     {
       n = split($0, a, "/"); p = ""
       for (i = 1; i <= n; i++) {
         if (substr(a[i], 1, 1) == "." || (i < n && (a[i] == "node_modules" || a[i] == "Library"))) next
         p = p (i > 1 ? "/" : "") a[i]
-        if (i < n && (p in u)) next
+        if (i < n && (p in u)) { c[p]++; next }
       }
       print
-    }' "$IMPORT_TMP/units" - > "$IMPORT_TMP/found"
+    }
+    END { for (p in c) print c[p] "\t" p > inside }' "$IMPORT_TMP/units" - > "$IMPORT_TMP/found"
   file_facts "$IMPORT_SOURCE" "$IMPORT_TMP/found" > "$IMPORT_TMP/src.facts"
   tree_files > "$IMPORT_TMP/here"
   file_facts "$TARGET" "$IMPORT_TMP/here" > "$IMPORT_TMP/here.facts"
@@ -3168,8 +3172,9 @@ run_collect() {
   log ""
   log "$all file(s) looked at: $(count_lines < "$IMPORT_TMP/files") to copy, $copies extra copies, $(grep -c '^already here' "$IMPORT_TMP/extra" || true) already here, $empty empty."
   if [ "$units" -gt 0 ]; then
-    log "Software projects and app packages, not taken apart but left on the source ($units):"
-    sed 's/^/  /' "$IMPORT_TMP/units" > "$IMPORT_TMP/units.show"; show_some "$IMPORT_TMP/units.show" 15
+    log "Not taken apart but left on the source: $units software projects, app packages and old BDOS system folders. Largest first:"
+    sort -t "$TAB" -k1,1nr -k2 "$IMPORT_TMP/units.count" | awk -F'\t' '{ print "  " $2 "  (" $1 " files)" }' > "$IMPORT_TMP/units.show"
+    if [ "$LIST_FILES" -eq 1 ]; then log_lines < "$IMPORT_TMP/units.show"; else show_some "$IMPORT_TMP/units.show" 15; fi
     sed -e "s/\$/${TAB}-/" -e "s/^/left as a whole on the source${TAB}-${TAB}/" "$IMPORT_TMP/units" >> "$IMPORT_TMP/extra"
   fi
   log "Hidden files, node_modules and Library folders are left out."
