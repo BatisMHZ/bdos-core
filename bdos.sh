@@ -2561,7 +2561,7 @@ import_remove_staging() {
   if [ -L "$1" ] || [ -L "$1/f" ]; then return 0; fi
   if command -v chflags > /dev/null 2>&1; then chflags -R nouchg "$1/f" 2>/dev/null || true; fi
   import_drop_access_lists "$1/f"
-  rm -rf "$1/f"
+  if ! rm -rf "$1/f" 2>/dev/null; then warn "Could not clear an old working folder. Delete it yourself: $1"; return 0; fi
   rm -f "$1/owner" "$1/linktest" "$1/.DS_Store"
   rmdir "$1" 2>/dev/null || true
 }
@@ -2670,6 +2670,14 @@ import_copy_batch() {
     fi
   done < "$IMPORT_TMP/batch"
   import_drop_access_lists "$IMPORT_STAGE/f"
+  if [ "$(uname)" = "Darwin" ]; then
+    # Files locked in Finder still have theirs here; import_give_name does those.
+    find "$IMPORT_STAGE/f" -type f -acl ! -flags +uchg -print 2>/dev/null | sed -e 's|.*/||' > "$IMPORT_TMP/acl"
+    if [ -s "$IMPORT_TMP/acl" ]; then
+      warn "These copies keep the access list of the old Mac, it could not be removed:"
+      awk -F'\t' 'FILENAME == ARGV[1] { n[$1] = 1; next } ($1 in n) { print "  " $3 }' "$IMPORT_TMP/acl" "$IMPORT_TMP/staged" >&2
+    fi
+  fi
   cut -f 2 "$IMPORT_TMP/staged" > "$IMPORT_TMP/h.src.list"
   cut -f 1 "$IMPORT_TMP/staged" > "$IMPORT_TMP/h.copy.list"
   import_hashes "$IMPORT_SOURCE" "$IMPORT_TMP/h.src.list" > "$IMPORT_TMP/h.src"
@@ -2704,7 +2712,11 @@ import_remove_staged() {
     chflags -R nouchg "$IMPORT_STAGE/f" 2>/dev/null || true
   fi
   import_drop_access_lists "$IMPORT_STAGE/f"
-  rm -rf "$IMPORT_STAGE/f"
+  if ! rm -rf "$IMPORT_STAGE/f" 2>/dev/null; then
+    warn "STOPPED: the working folder could not be cleared: $IMPORT_STAGE"
+    warn "Your files are not affected. Delete that folder yourself and run the same command again."
+    exit 6
+  fi
   mkdir "$IMPORT_STAGE/f"
 }
 
