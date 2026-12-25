@@ -3318,13 +3318,20 @@ collect_show_left() {
 collect_last_look() {
   awk -F'\t' '$1 == "already here" { print $4 }' "$IMPORT_TMP/extra" | sort -u > "$IMPORT_TMP/still"
   file_facts "$TARGET" "$IMPORT_TMP/still" exact > "$IMPORT_TMP/still.facts"
+  # Other dates alone say little (clearing an old working folder does that too),
+  # so those files are read again and the content decides.
   awk -F'\t' '
     FILENAME == ARGV[1] { was[$3] = $1 "\t" $2; next }
     FILENAME == ARGV[2] { is[$3] = $1 "\t" $2; next }
+    was[$0] != is[$0] { print }' "$IMPORT_TMP/here.facts" "$IMPORT_TMP/still.facts" "$IMPORT_TMP/still" > "$IMPORT_TMP/doubt"
+  import_hashes "$TARGET" "$IMPORT_TMP/doubt" > "$IMPORT_TMP/doubt.hashes"
+  awk -F'\t' '
+    FILENAME == ARGV[1] { doubt[$1] = 1; next }
+    FILENAME == ARGV[2] { now[$2] = $1; next }
     FILENAME == ARGV[3] { arrived[$3] = $2; next }
-    $1 == "already here" && was[$4] != is[$4] { print "  " $3 ": counted as already here, but " $4 " has changed" }
+    $1 == "already here" && ($4 in doubt) && now[$4] != $2 { print "  " $3 ": counted as already here, but " $4 " has changed" }
     $1 ~ /^copy of/ && ($4 in arrived) && arrived[$4] != "-" && arrived[$4] != $2 { print "  " $3 ": counted as a copy of " $4 ", but that has changed" }
-  ' "$IMPORT_TMP/here.facts" "$IMPORT_TMP/still.facts" "$IMPORT_TMP/journal" "$IMPORT_TMP/extra"
+  ' "$IMPORT_TMP/doubt" "$IMPORT_TMP/doubt.hashes" "$IMPORT_TMP/journal" "$IMPORT_TMP/extra"
 }
 
 # Decides where a file goes and what it is called. Input: rules, projects, old

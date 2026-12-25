@@ -1070,6 +1070,8 @@ check "brings the duplicate over" test "$(grep -rlx 12345 "$CT/600_FINANCE" | wc
 fresh; echo "12345" > "$CT/300_PERSONAL/330_HOME/mine.pdf"; real="$(command -v cp)"
 wrap cp "echo 88888 > '$CT/300_PERSONAL/330_HOME/mine.pdf'; exec $real \"\$@\""
 sleep 1; expect_exit 6 "a file that was already here changes" wlef; says "is named" "a/Rechnung A.pdf: counted as already here, but"
+fresh; echo "12345" > "$CT/300_PERSONAL/330_HOME/mine.pdf"; sleep 1; wrap cp "touch '$CT/300_PERSONAL/330_HOME/mine.pdf'; exec $real \"\$@\""
+expect_exit 0 "only its date changes: no false alarm" wlef
 fresh; echo x > "$L/a/gone.pdf"; real="$(command -v xargs)"; wrap xargs "rm -f '$L/a/gone.pdf'; exec $real \"\$@\""
 expect_exit 6 "a file that vanishes during the search" wlef; says "is named" "a/gone.pdf: could not be examined"
 if [ "$(id -u)" -ne 0 ]; then
