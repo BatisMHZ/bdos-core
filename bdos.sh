@@ -37,7 +37,7 @@ set -euo pipefail
 LC_ALL=C
 export LC_ALL
 
-BDOS_VERSION="2.1.0"
+BDOS_VERSION="2.2.1"
 SCRIPT_NAME="$(basename "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -177,10 +177,20 @@ ESC="$(printf '\033')"
 RST="${ESC}[0m"; BOLD="${ESC}[1m"; DIM="${ESC}[2m"
 RED="${ESC}[31m"; GREEN="${ESC}[32m"; YELLOW="${ESC}[33m"; BLUE="${ESC}[34m"
 
+# Paths inside the tree without the root, others in the home folder with ~.
+# Done piece by piece: Bash 3.2 misreads a quoted slash in ${x//"a/b"/}.
+shorten() {
+  local rest="$1" out="" tree="$TARGET/" home=" $HOME/"
+  while case "$rest" in *"$tree"*) true ;; *) false ;; esac; do out="$out${rest%%"$tree"*}"; rest="${rest#*"$tree"}"; done
+  rest="$out$rest"; out=""
+  while case "$rest" in *"$home"*) true ;; *) false ;; esac; do out="$out${rest%%"$home"*} ~/"; rest="${rest#*"$home"}"; done
+  printf '%s' "$out$rest"
+}
+
 paint() { # sets PAINTED to the decorated form of one plain line
   local line="$1" word rest
   if [ -n "${TARGET:-}" ] && [ "$TARGET" != "/" ]; then
-    case "$line" in "Target: "*|"From: "*|*"./$SCRIPT_NAME "*) ;; *) line="${line//"$TARGET/"/}"; line="${line//" $HOME/"/ ~/}" ;; esac
+    case "$line" in "Target: "*|"From: "*|*"./$SCRIPT_NAME "*) ;; *) line="$(shorten "$line")" ;; esac
   fi
   case "$line" in
     "BDOS v"*" - "*) PAINTED="${BOLD}${BLUE}BDOS${RST} ${DIM}${BDOS_VERSION}${RST}  ${BOLD}${line#* - }${RST}" ;;
@@ -188,10 +198,11 @@ paint() { # sets PAINTED to the decorated form of one plain line
       word="${line%%:*}"; rest="${line#*:}"; rest="${rest#"${rest%%[! ]*}"}"
       case "$rest" in "$HOME"/*) rest="~${rest#"$HOME"}" ;; esac
       PAINTED="${DIM}${word}  ${rest}${RST}" ;;
-    "  Inbox "*|"  Projects "*|"  Structure "*)
+    "  Inbox "*|"  Projects "*|"  Structure "*|"  Rules "*|"  Backup "*|"  Drive "*|"  Space "*)
       word="${line#  }"; rest="${word#* }"; word="${word%% *}"; rest="${rest#"${rest%%[! ]*}"}"
       case "$rest" in
-        *"time to sort"*|*missing*|*"old v1"*) PAINTED="  ${YELLOW}!${RST} " ;;
+        "0 missing, 0 out"*) PAINTED="  ${GREEN}✓${RST} " ;;
+        *"Run: "*|*"time to sort"*|*missing*|*"old v1"*) PAINTED="  ${YELLOW}!${RST} " ;;
         *) PAINTED="  ${GREEN}✓${RST} " ;;
       esac
       PAINTED="$PAINTED${BOLD}$(printf '%-11s' "$word")${RST}$rest" ;;
@@ -199,6 +210,8 @@ paint() { # sets PAINTED to the decorated form of one plain line
       word="${line#  }"; rest="${word#* }"; word="${word%% *}"; rest="${rest#"${rest%%[! ]*}"}"
       PAINTED="  ${GREEN}✓${RST} ${DIM}$(printf '%-8s' "$word")${RST}${rest//  ->  / ${DIM}→${RST} }" ;;
     "  would "*|"  move "*|"  remove empty "*) PAINTED="  ${BLUE}○${RST} ${line#  }"; PAINTED="${PAINTED//  ->  / ${DIM}→${RST} }" ;;
+    "  ok "*) rest="${line#  ok}"; PAINTED="  ${GREEN}✓${RST} ${rest#"${rest%%[! ]*}"}" ;;
+    "  todo "*) rest="${line#  todo}"; PAINTED="  ${YELLOW}!${RST} ${rest#"${rest%%[! ]*}"}" ;;
     "  note "*) rest="${line#  note}"; PAINTED="  ${BLUE}•${RST} ${rest#"${rest%%[! ]*}"}" ;;
     "  MISSING "*|"  FAILED "*|"  MISMATCH "*)
       word="${line#  }"; rest="${word#* }"; word="${word%% *}"
@@ -245,6 +258,15 @@ ARCHIVE_ITEM=""
 IMPORT_SOURCE=""
 IMPORT_OTHER=""
 LIST_FILES=0
+TEMPLATE=""
+TEMPLATE_PROJECT=""
+BREWFILE=""
+FULL=0
+SEARCH_WORDS=()
+SKIP_FOLDERS=()
+SKIP_TESTS=()
+SUGGESTION=""
+BECAUSE=""
 DRY_RUN=0
 APPLY=0
 WITH_DOCS=1
@@ -267,18 +289,32 @@ usage() {
 BDOS $BDOS_VERSION, Batis Digital Operating System
 
 Start
+  setup                   Is this Mac ready? Checks backup, encryption, space and tools.
+                          With --apply: install the apps in your Brewfile.
   install                 Build ~/BDOS, or repair it. Also what a plain ./$SCRIPT_NAME does.
   import <folder>         Show how a drive or an older BDOS (v1 or v2) would be copied in.
                           With --apply: copy it. The source is only read, and every
                           copy is checked against its original.
+                          --skip <folder> leaves one out; use it as often as needed.
 
 Every day
-  status                  Inbox, projects and structure at a glance.
+  status                  Everything at a glance: inbox, projects, rules, backup, space.
+  inbox                   Suggest a home for every file in the inbox.
+                          With --apply: ask about each one, and move what you approve.
   new-project "Name"      Create the next numbered project folder.
+                          With --template basic, software, content or business: with
+                          tasks, decisions and a handover for the next AI tool.
+  template <project> <t>  Add a template to a project you already have. Existing
+                          files are never replaced.
+  search <words>          Find files by name and by the text inside them.
   archive <folder>        Move a file or folder to 900_ARCHIVE, keeping its path.
 
 Care
   verify                  Report missing and out-of-place folders. Changes nothing.
+  drive [folder]          What is missing or different between this tree and the drive?
+                          Only looks. --full compares contents, not just size and date.
+  duplicates              List files with the same content. Deletes nothing.
+  agents                  Do Claude Code, Cursor and Codex get the rules, in every project?
   update-docs             Bring README.md and AGENTS.md in the tree up to date.
                           The old ones are kept in 900_ARCHIVE.
   save-projects           Record the project folders on disk in BDOS_PROJECTS.txt.
@@ -287,9 +323,10 @@ Care
 
 Options
   --target <path>         BDOS root. Default: ~/BDOS. Drive: /Volumes/FSM-BDOS
-  --apply                 import, upgrade: actually do it.
+  --apply                 setup, inbox, import, upgrade: actually do it.
+  --brewfile <file>       setup: the list of apps. Default: Brewfile next to this script.
   --dry-run               install, new-project, archive, update-docs: only show.
-  --list                  import: show every file instead of a summary.
+  --list                  import, drive, duplicates, search: show every file instead of a summary.
   --strict                verify: exit 4 if anything is out of place.
   --plain                 No colour or symbols (automatic in pipes and logs).
   --projects-file <file>  Use another project list.
@@ -315,18 +352,38 @@ while [ "$#" -gt 0 ]; do
     --apply)         APPLY=1; shift ;;
     --strict)        STRICT=1; shift ;;
     --list)          LIST_FILES=1; shift ;;
+    --template)      need_value "$@"; TEMPLATE="$2"; shift 2 ;;
+    --full)          FULL=1; shift ;;
+    --skip)          need_value "$@"; SKIP_FOLDERS[${#SKIP_FOLDERS[@]}]="${2%/}"; shift 2 ;;
+    --brewfile)      need_value "$@"; BREWFILE="$2"; shift 2 ;;
     --plain)         PRETTY=0; PRETTY_ERR=0; shift ;;
     --no-projects)   WITH_PROJECTS=0; shift ;;
     --no-docs)       WITH_DOCS=0; shift ;;
     --force)         FORCE=1; shift ;;
     --version)       echo "$BDOS_VERSION"; exit 0 ;;
     --help|-h|help)  usage; exit 0 ;;
-    install|verify|status|save-projects|update-docs|upgrade)
+    install|verify|status|save-projects|update-docs|upgrade|setup|inbox|duplicates|agents)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       COMMAND="$1"; shift ;;
     new-project)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       need_value "$@"; COMMAND="new-project"; NEW_PROJECT_NAME="$2"; shift 2 ;;
+    drive)
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
+      COMMAND="drive"; IMPORT_SOURCE="${BDOS_DRIVE:-/Volumes/FSM-BDOS}"; shift
+      case "${1:-}" in ""|--*) ;; *) IMPORT_SOURCE="$1"; shift ;; esac ;;
+    search)
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
+      COMMAND="search"; shift
+      while [ "$#" -gt 0 ]; do
+        case "$1" in --*) break ;; esac
+        SEARCH_WORDS[${#SEARCH_WORDS[@]}]="$1"; shift
+      done
+      if [ "${#SEARCH_WORDS[@]}" -eq 0 ]; then warn "ERROR: search needs a word."; exit 2; fi ;;
+    template)
+      if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
+      if [ "$#" -lt 3 ]; then warn "ERROR: use it like: template 201_NAME software"; exit 2; fi
+      COMMAND="template"; TEMPLATE_PROJECT="$2"; TEMPLATE="$3"; shift 3 ;;
     archive)
       if [ -n "$COMMAND" ]; then warn "ERROR: one command at a time."; exit 2; fi
       need_value "$@"; COMMAND="archive"; ARCHIVE_ITEM="$2"; shift 2 ;;
@@ -342,8 +399,8 @@ while [ "$#" -gt 0 ]; do
 done
 [ -n "$COMMAND" ] || COMMAND="install"
 
-if [ "$APPLY" -eq 1 ] && [ "$COMMAND" != "upgrade" ] && [ "$COMMAND" != "import" ]; then
-  warn "ERROR: --apply only goes with import and upgrade."
+if [ "$APPLY" -eq 1 ] && [ "$COMMAND" != "upgrade" ] && [ "$COMMAND" != "import" ] && [ "$COMMAND" != "setup" ] && [ "$COMMAND" != "inbox" ]; then
+  warn "ERROR: --apply only goes with setup, inbox, import and upgrade."
   exit 2
 fi
 if [ "$DRY_RUN" -eq 1 ] && [ "$APPLY" -eq 1 ]; then
@@ -417,7 +474,7 @@ if ! REAL_TARGET="$(real_place "$TARGET")"; then
 fi
 if [ -L "$TARGET" ]; then
   case "$COMMAND" in
-    verify|status) ;; # looking is harmless
+    verify|status|drive|duplicates|search|agents) ;; # looking is harmless
     *)
       warn "SAFETY ABORT: '$TARGET' is a link. It leads to '$REAL_TARGET'. Nothing was changed."
       warn "If that is the right place, name it yourself: --target \"$REAL_TARGET\""
@@ -428,12 +485,25 @@ fi
 # From here on only the real place counts, checked by the same rules.
 TARGET="$REAL_TARGET"
 guard_root "$TARGET"
+# /Volumes/<name> without a drive behind it is just a folder on the Mac's own
+# disk. Building a tree there would hide the real drive's files later.
+case "$TARGET" in
+  /Volumes/*)
+    volume="${TARGET#/Volumes/}"
+    volume="/Volumes/${volume%%/*}"
+    if [ ! -d "$volume" ] \
+      || [ "$(df -P "$volume" 2>/dev/null | awk 'NR == 2 { print $1 }')" = "$(df -P /Volumes 2>/dev/null | awk 'NR == 2 { print $1 }')" ]; then
+      warn "SAFETY ABORT: there is no drive at '$volume'. Is it connected? Nothing was changed."
+      exit 1
+    fi
+    ;;
+esac
 
 if [ -e "$TARGET" ] && [ ! -d "$TARGET" ]; then
   warn "SAFETY ABORT: target '$TARGET' exists and is not a folder."
   exit 1
 fi
-if [ "$COMMAND" != "install" ] && [ ! -d "$TARGET" ]; then
+if [ "$COMMAND" != "install" ] && [ "$COMMAND" != "setup" ] && [ ! -d "$TARGET" ]; then
   warn "ERROR: '$TARGET' does not exist. Run ./$SCRIPT_NAME first to install BDOS."
   exit 1
 fi
@@ -444,7 +514,7 @@ fi
 
 # A zone that is a link would send changes to a place outside the tree.
 case "$COMMAND" in
-  verify|status) ;;
+  verify|status|setup|drive|duplicates|search|agents) ;;
   *)
     for zone_path in "$TARGET"/[0-9][0-9][0-9]_*; do
       if [ -L "$zone_path" ]; then
@@ -643,7 +713,7 @@ take_lock() {
     warn "ERROR: '$lock' is in the way and was not made by BDOS. Move it elsewhere."
     exit 1
   fi
-  while [ "$tries" -lt 50 ]; do
+  while [ "$tries" -lt 300 ]; do
     if ln -s "$$" "$lock" 2>/dev/null; then
       LOCK="$lock"
       trap on_exit EXIT
@@ -659,8 +729,12 @@ take_lock() {
         continue
       fi
     fi
-    # Most commands take a moment; an import can take hours.
+    # Most commands take a moment, so wait up to half a minute. An import, or
+    # an inbox that is waiting for answers, can take hours: then five seconds.
     tries=$((tries + 1))
+    if [ "$tries" -ge 50 ]; then
+      case "$(ps -p "${owner:-0}" -o command= 2>/dev/null || true)" in *" import "*|*" inbox"*|*" upgrade"*) break ;; esac
+    fi
     sleep 0.1
   done
   if [ -n "$owner" ] && is_running_bdos "$owner"; then
@@ -880,10 +954,15 @@ Exception: a repeatable workflow, inside a project or `530_WORKFLOWS`, may numbe
 
 ```text
 ./bdos.sh                      create whatever is missing
-./bdos.sh status               inbox, projects and structure at a glance
+./bdos.sh status               everything at a glance
+./bdos.sh inbox                suggest a home for every file in the inbox (--apply: ask and move)
 ./bdos.sh verify               report missing and out-of-place folders
-./bdos.sh new-project "Name"   add the next numbered project
+./bdos.sh new-project "Name"   add the next numbered project (--template software ...)
+./bdos.sh search <words>       find files by name and content
 ./bdos.sh archive <folder>     move something to 900_ARCHIVE
+./bdos.sh drive                compare with the external drive
+./bdos.sh duplicates           list files with the same content
+./bdos.sh agents               check that every AI tool gets the rules
 ./bdos.sh update-docs          refresh this file and AGENTS.md
 ```
 EOF
@@ -941,6 +1020,7 @@ Read the project's own `AGENTS.md` or `README.md` first, if it has one. Folders 
 - Keep the original unless the user explicitly approved replacing it.
 - Treat personal, financial, legal and credential material as private. Never copy it outside this environment.
 - Follow `README.md` in this folder for the zone tests, naming and archive rules.
+- In a project with a `HANDOVER.md`: read it first, and bring it up to date before you stop.
 - When you finish, list what you created, changed or moved, and anything you left undone.
 EOF
 
@@ -1252,7 +1332,7 @@ run_status() {
     if [ "$items" -eq 0 ]; then
       log "  Inbox      empty"
     elif [ "$old" -gt 0 ]; then
-      log "  Inbox      $items item(s), $old older than a week: time to sort"
+      log "  Inbox      $items item(s), $old older than a week: time to sort. Run: ./$SCRIPT_NAME inbox"
     else
       log "  Inbox      $items item(s), none older than a week"
     fi
@@ -1268,8 +1348,74 @@ run_status() {
   if [ "$MISSING_COUNT" -eq 0 ] && [ "$STRAY_COUNT" -eq 0 ]; then
     log "  Structure  complete and clean"
   else
-    log "  Structure  $MISSING_COUNT missing, $STRAY_COUNT out of place. Details: ./$SCRIPT_NAME verify --target \"$TARGET\""
+    log "  Structure  $MISSING_COUNT missing, $STRAY_COUNT out of place. Run: ./$SCRIPT_NAME verify"
   fi
+  status_rules
+  status_backup
+  status_space
+  status_projects
+}
+
+status_rules() {
+  if [ ! -f "$TARGET/AGENTS.md" ] || [ -n "$(outdated_docs)" ]; then
+    log "  Rules      for AI agents are not up to date. Run: ./$SCRIPT_NAME update-docs"
+  elif ! claude_md_ok; then
+    log "  Rules      CLAUDE.md does not load them. Run: ./$SCRIPT_NAME verify"
+  else
+    log "  Rules      up to date"
+  fi
+}
+
+status_backup() {
+  local answer day age drive="${BDOS_DRIVE:-/Volumes/FSM-BDOS}"
+  if command -v tmutil > /dev/null 2>&1; then
+    # The path ends in the date, 2026-12-24-101500; macOS may refuse to tell.
+    answer="$(tmutil latestbackup 2>/dev/null || true)"
+    day="$(printf '%s' "$answer" | sed -n 's/.*\(20[0-9][0-9]-[01][0-9]-[0-3][0-9]\)-[0-9]\{6\}.*/\1/p' | tail -n 1)"
+    if [ -n "$day" ]; then
+      age="$(days_since "$day")"
+      if [ "$age" -gt 7 ]; then log "  Backup     last one on $day, $age days ago. Run: tmutil startbackup"; else log "  Backup     last one on $day"; fi
+    else
+      case "$(tmutil destinationinfo 2>/dev/null || true)" in
+        *"Name"*) log "  Backup     Time Machine has a disk; the date of the last backup is not readable from here" ;;
+        *) log "  Backup     no Time Machine disk. Run: ./$SCRIPT_NAME setup" ;;
+      esac
+    fi
+  fi
+  if [ -d /Volumes ] || [ -n "${BDOS_DRIVE:-}" ]; then
+    if [ -d "$drive" ]; then log "  Drive      ${drive##*/} is connected"; else log "  Drive      ${drive##*/} is not connected"; fi
+  fi
+}
+
+days_since() { # days_since YYYY-MM-DD, counted in awk because date differs per system
+  awk -v a="$1" -v b="$(date +%Y-%m-%d)" 'function n(d,  p, y, m) { split(d, p, "-"); y = p[1]; m = p[2] + 0
+      if (m < 3) { y--; m += 12 } return 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + p[3] }
+    BEGIN { print n(b) - n(a) }'
+}
+
+status_space() {
+  local free
+  free="$(df -Pk "$TARGET" | awk 'NR == 2 { print int($4 / 1048576) }')"
+  if [ "$free" -lt 20 ]; then log "  Space      only $free GB free. Run: ./$SCRIPT_NAME setup"; else log "  Space      $free GB free"; fi
+}
+
+status_projects() { # open tasks and handovers, only for projects that keep them
+  local p dir open day line any=0
+  while IFS= read -r p; do
+    dir="$TARGET/$PROJECTS_ZONE/$p"
+    if [ -z "$p" ] || [ -L "$dir" ] || { [ ! -f "$dir/TASKS.md" ] && [ ! -f "$dir/HANDOVER.md" ]; }; then continue; fi
+    if [ "$any" -eq 0 ]; then log ""; log "Projects"; any=1; fi
+    line=""
+    if [ -f "$dir/TASKS.md" ]; then
+      open="$(grep -cE '^[[:space:]]*[-*] \[ \] *[^[:space:]]' "$dir/TASKS.md" || true)"
+      line="$open open task(s)"
+    fi
+    if [ -f "$dir/HANDOVER.md" ]; then
+      day="$(sed -n 's/.*Last updated:[^0-9]*\(20[0-9][0-9]-[01][0-9]-[0-3][0-9]\).*/\1/p' "$dir/HANDOVER.md" | head -n 1)"
+      line="${line:+$line, }handover ${day:-without a date}"
+    fi
+    log "$(printf '  %-26s %s' "$p" "$line")"
+  done <<< "$(existing_project_folders)"
 }
 
 # ---------------------------------------------------------------------------
@@ -1413,11 +1559,13 @@ run_new_project() {
     fi
   fi
 
+  if [ -n "$TEMPLATE" ]; then check_template; fi
   id="${number}_${name}"
   log "BDOS v$BDOS_VERSION - new project"
   log "Target: $TARGET"
   log ""
   ensure_dir "$TARGET/$PROJECTS_ZONE/$id"
+  if [ -n "$TEMPLATE" ]; then apply_template "$PROJECTS_ZONE/$id"; fi
   append_to_registry "$id"
   echo "New project: $id" | write_run_log "new-project"
   log ""
@@ -1646,6 +1794,530 @@ run_upgrade() {
 }
 
 # ---------------------------------------------------------------------------
+# setup
+# ---------------------------------------------------------------------------
+TODO_COUNT=0
+setup_ok()   { log "$(printf '  ok    %-14s %s' "$1" "$2")"; }
+setup_todo() { TODO_COUNT=$((TODO_COUNT + 1)); log "$(printf '  todo  %-14s %s' "$1" "$2")"; }
+
+run_setup() {
+  local place free answer
+
+  log "BDOS v$BDOS_VERSION - setup"
+  log "Target: $TARGET"
+  log ""
+  if [ "$(uname)" = "Darwin" ]; then
+    setup_ok "macOS" "$(sw_vers -productVersion 2>/dev/null || echo unknown)"
+  else
+    setup_todo "macOS" "this is $(uname); setup is made for a Mac"
+  fi
+  if command -v fdesetup > /dev/null 2>&1; then
+    case "$(fdesetup status 2>/dev/null || true)" in
+      *"FileVault is On"*) setup_ok "FileVault" "on" ;;
+      *) setup_todo "FileVault" "off. System Settings > Privacy & Security > FileVault" ;;
+    esac
+  fi
+  if command -v tmutil > /dev/null 2>&1; then
+    answer="$(tmutil destinationinfo 2>/dev/null || true)"
+    case "$answer" in
+      *"Name"*) setup_ok "Time Machine" "has a backup disk" ;;
+      *) setup_todo "Time Machine" "no backup disk. System Settings > General > Time Machine" ;;
+    esac
+  fi
+  place="$TARGET"
+  while [ ! -d "$place" ]; do place="$(dirname "$place")"; done
+  free="$(df -Pk "$place" | awk 'NR == 2 { print int($4 / 1048576) }')"
+  if [ "$free" -ge 20 ]; then setup_ok "Free space" "$free GB"; else setup_todo "Free space" "only $free GB left"; fi
+  # On a new Mac "git" exists but only opens an installer, so ask for the tools.
+  if command -v xcode-select > /dev/null 2>&1 && ! xcode-select -p > /dev/null 2>&1; then
+    setup_todo "Git" "missing. Run: xcode-select --install"
+  elif command -v git > /dev/null 2>&1; then
+    setup_ok "Git" "ready"
+  else
+    setup_todo "Git" "missing"
+  fi
+
+  if [ ! -d "$TARGET" ]; then
+    setup_todo "BDOS tree" "not there yet. Run: ./$SCRIPT_NAME"
+  elif has_v1_layout; then
+    setup_todo "BDOS tree" "has the old v1 layout"
+  elif ! looks_like_bdos_root; then
+    setup_todo "BDOS tree" "'$TARGET' is not a BDOS tree"
+  elif [ ! -f "$TARGET/AGENTS.md" ] || [ -n "$(outdated_docs)" ] || ! claude_md_ok; then
+    setup_ok "BDOS tree" "there"
+    setup_todo "Agent rules" "not up to date. Run: ./$SCRIPT_NAME update-docs"
+  else
+    setup_ok "BDOS tree" "there"
+    setup_ok "Agent rules" "up to date"
+  fi
+
+  setup_apps
+  log ""
+  if [ "$TODO_COUNT" -eq 0 ]; then log "Done. This Mac is ready."; else log "$TODO_COUNT thing(s) to do, see above. setup changes no settings itself."; fi
+}
+
+# Homebrew runs a Brewfile as a program, even to check it. So BDOS only hands
+# over a file in which every line is a plain entry, and prints the first other
+# line. postinstall is a command of its own and does not count as plain.
+brewfile_odd_line() {
+  awk '
+    { line = $0
+      sub(/^[ \t]+/, "", line)
+      if (line == "" || substr(line, 1, 1) == "#") next
+      bad = (line ~ /#[{@$]|\\|`|postinstall/)
+      gsub(/"[^"]*"/, "S", line); gsub(/\047[^\047]*\047/, "S", line)
+      sub(/[ \t]*#.*$/, "", line); gsub(/[ \t]+/, " ", line); sub(/ $/, "", line)
+      v = "(S|true|false|[0-9]+|:[a-z_]+|\\[ ?(S( ?, ?S)*)? ?\\]|\\{ ?([a-z_]+: ?(S|true|false|:[a-z_]+)( ?, ?)?)* ?\\})"
+      entry = "^(tap|brew|cask|mas|vscode|go|cargo|uv|npm|krew|flatpak) S( ?, ?S)?( ?, ?[a-z_]+: ?" v ")*$"
+      args = "^cask_args [a-z_]+: ?" v "( ?, ?[a-z_]+: ?" v ")*$"
+      if (bad || (line !~ entry && line !~ args)) { print NR ": " $0; exit }
+    }' "$1"
+}
+
+setup_apps() {
+  local brew="" b list odd
+  if [ -z "$BREWFILE" ]; then
+    for b in "$SCRIPT_DIR/Brewfile" "$TARGET/000_SYSTEM/Brewfile"; do
+      if [ -f "$b" ]; then BREWFILE="$b"; break; fi
+    done
+  elif [ ! -f "$BREWFILE" ]; then
+    warn "ERROR: '$BREWFILE' not found. Is the drive connected?"
+    exit 1
+  fi
+  # A fresh Homebrew is not in the PATH of every terminal yet.
+  for b in "$(command -v brew || true)" /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [ -n "$b" ] && [ -x "$b" ]; then brew="$b"; break; fi
+  done
+  if [ -n "$brew" ]; then setup_ok "Homebrew" "ready"; else setup_todo "Homebrew" "missing. Follow https://brew.sh, then run setup again"; fi
+  if [ -z "$BREWFILE" ]; then
+    setup_todo "Apps" "no Brewfile. On the old Mac: brew bundle dump --file=<drive>/Brewfile"
+    return 0
+  fi
+  list="$(grep -cE '^[[:space:]]*(brew|cask|mas|vscode|tap)[[:space:]]' "$BREWFILE" || true)"
+  if [ -z "$brew" ]; then setup_todo "Apps" "$list in $BREWFILE, waiting for Homebrew"; return 0; fi
+  odd="$(brewfile_odd_line "$BREWFILE")"
+  if [ -n "$odd" ]; then
+    setup_todo "Apps" "$BREWFILE has a line that is more than a plain entry, so setup does not run it:"
+    log "                 line $odd"
+    return 0
+  fi
+  if "$brew" bundle check --file="$BREWFILE" > /dev/null 2>&1; then
+    setup_ok "Apps" "all $list from $BREWFILE are installed"
+  elif [ "$APPLY" -ne 1 ]; then
+    setup_todo "Apps" "not all $list from $BREWFILE are installed. To install what is missing: ./$SCRIPT_NAME setup --apply"
+    log ""
+    log "The list"
+    grep -E '^[[:space:]]*(brew|cask|mas|vscode)[[:space:]]' "$BREWFILE" | sed -e 's/^[[:space:]]*/  /' -e 's/,.*//' -e 's/"//g' | log_lines
+  else
+    log ""
+    log "Installing from $BREWFILE with Homebrew:"
+    if "$brew" bundle --file="$BREWFILE"; then
+      setup_ok "Apps" "installed"
+    else
+      setup_todo "Apps" "some did not install, see Homebrew's messages above; run it again to continue"
+    fi
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Project templates
+# ---------------------------------------------------------------------------
+BUILT_IN_TEMPLATES="basic software content business"
+
+# Your own templates are folders in 400_ASSETS/440_TEMPLATES named
+# PROJECT_<NAME>. One with a built-in name is used instead of the built-in.
+own_template() { printf '%s' "$TARGET/400_ASSETS/440_TEMPLATES/PROJECT_$(normalise_project_name "$1")"; }
+
+check_template() {
+  if in_csv "$TEMPLATE" "${BUILT_IN_TEMPLATES// /,}" || [ -d "$(own_template "$TEMPLATE")" ]; then return 0; fi
+  warn "ERROR: no template '$TEMPLATE'. There is: $BUILT_IN_TEMPLATES."
+  warn "Your own: a folder 400_ASSETS/440_TEMPLATES/PROJECT_<NAME>."
+  exit 2
+}
+
+fill_in() { # stdin with {{PROJECT}} and {{DATE}} replaced
+  sed -e "s/{{PROJECT}}/$1/g" -e "s/{{DATE}}/$(date +%Y-%m-%d)/g"
+}
+
+template_file() { # template_file <project folder> <name> ; content on stdin
+  if [ -e "$TARGET/$1/$2" ] || [ -L "$TARGET/$1/$2" ]; then
+    cat > /dev/null
+    log "  note     $1/$2 already exists, left as it is"
+    return 0
+  fi
+  fill_in "${1##*/}" | write_once "$TARGET/$1/$2"
+}
+
+apply_template() { # apply_template <project folder, relative>
+  local project="$1" own f d
+  own="$(own_template "$TEMPLATE")"
+  if [ -d "$own" ]; then
+    if [ -L "$own" ] || path_has_link "$(rel "$own")"; then warn "SAFETY ABORT: '$own' is a link."; exit 1; fi
+    while IFS= read -r d; do
+      if [ -n "$d" ]; then ensure_dir "$TARGET/$project/$d"; fi
+    done <<< "$(cd "$own" && find . -mindepth 1 -type d | sed 's|^\./||' | sort)"
+    while IFS= read -r f; do
+      if [ -z "$f" ]; then continue; fi
+      case "$f" in
+        *.md|*.txt) template_file "$project" "$f" < "$own/$f" ;;
+        *)
+          if [ -e "$TARGET/$project/$f" ] || [ -L "$TARGET/$project/$f" ]; then
+            log "  note     $project/$f already exists, left as it is"
+          elif [ "$DRY_RUN" -eq 1 ]; then log "  would write   $TARGET/$project/$f"
+          else cp -p "$own/$f" "$TARGET/$project/$f"; log "  wrote    $TARGET/$project/$f"; fi ;;
+      esac
+    done <<< "$(cd "$own" && find . -type f ! -name .DS_Store | sed 's|^\./||' | sort)"
+    return 0
+  fi
+
+  template_file "$project" PROJECT.md <<'EOF'
+# {{PROJECT}}
+
+Started {{DATE}}.
+
+**Goal:** what is true when this is finished?
+
+**For whom:**
+
+**Done when:**
+
+- [ ]
+
+**Where things are:** links, accounts by name (never passwords), related folders.
+EOF
+  template_file "$project" TASKS.md <<'EOF'
+# Tasks
+
+## Now
+
+- [ ] Fill in PROJECT.md
+
+## Next
+
+## Waiting
+
+## Done
+EOF
+  if [ "$TEMPLATE" = "basic" ]; then return 0; fi
+
+  template_file "$project" DECISIONS.md <<'EOF'
+# Decisions
+
+Newest first. Only what is decided; a changed decision gets a new entry.
+
+## {{DATE}}: title
+
+**Decided:**
+
+**Because:**
+
+**Not chosen:**
+EOF
+  template_file "$project" HANDOVER.md <<'EOF'
+# Handover
+
+The state of the project for whoever continues: you, or another AI tool. Replace it at the end of every session; the history is in Git or in DECISIONS.md.
+
+**Last updated:** {{DATE}}, by
+
+**Works now:**
+
+**In progress:** and exactly where it stopped
+
+**Next step:** one, concrete
+
+**Watch out for:**
+
+**How to check it:** the command or the place to look
+EOF
+  {
+    cat <<'EOF'
+# {{PROJECT}}: rules for AI agents
+
+The rules in `AGENTS.md` at the BDOS root come first. Read that file before this one. This file only adds to it.
+
+## At the start
+
+1. Read `HANDOVER.md`, then `TASKS.md`. Read `PROJECT.md` and `DECISIONS.md` when they matter for the task.
+2. Say in one or two sentences where the project stands and what you will do.
+3. If a file here contradicts the user, follow the user and correct the file.
+
+## While working
+
+- Do not undo an entry in `DECISIONS.md`. Propose a new decision and wait for approval.
+- Keep to the task. Put other ideas under "Next" in `TASKS.md`.
+
+## At the end
+
+1. Update `TASKS.md`.
+2. Replace `HANDOVER.md` with the state as it is now, including what does not work.
+3. Add to `DECISIONS.md` only what the user decided.
+EOF
+    case "$TEMPLATE" in
+      software) printf '\n## Software\n\n- Run the tests before you say that something works, and say which ones you ran.\n- No passwords, keys or real customer data in the code or in Git.\n- Setup, start and test commands:\n' ;;
+      content) printf '\n## Content\n\n- Work goes through the numbered folders in order: idea, script, production, published.\n- Publishing always needs approval.\n- Voice, audience and language:\n' ;;
+      business) printf '\n## Business\n\n- Money goes to `600_FINANCE`, signed contracts to `100_BUSINESS/130_CONTRACTS`; keep only drafts here.\n- Name the source and date of every number.\n- Sending anything to someone outside always needs approval.\n' ;;
+    esac
+  } | template_file "$project" AGENTS.md
+  # Claude Code reads the rules of the root through the CLAUDE.md there.
+  echo '@AGENTS.md' | template_file "$project" CLAUDE.md
+  case "$TEMPLATE" in
+    content)  for d in 01_IDEAS 02_SCRIPT 03_PRODUCTION 04_PUBLISHED; do ensure_dir "$TARGET/$project/$d"; done ;;
+    business) for d in RESEARCH OFFERS; do ensure_dir "$TARGET/$project/$d"; done ;;
+  esac
+}
+
+run_template() {
+  local project="${TEMPLATE_PROJECT%/}"
+  project="${project##*/}"
+  if [ -z "$project" ] || [ ! -d "$TARGET/$PROJECTS_ZONE/$project" ] || path_has_link "$PROJECTS_ZONE/$project"; then
+    warn "ERROR: no project folder '$project' in $PROJECTS_ZONE."
+    exit 1
+  fi
+  check_template
+  log "BDOS v$BDOS_VERSION - template $TEMPLATE"
+  log "Target: $TARGET"
+  log ""
+  apply_template "$PROJECTS_ZONE/$project"
+  log ""
+  log "Done. Existing files were not changed."
+}
+
+# ---------------------------------------------------------------------------
+# inbox
+# ---------------------------------------------------------------------------
+# WORDS|DESTINATION, first match wins. Words are compared in lower case with
+# _ - and . read as spaces; no umlauts, because macOS stores them in two ways
+# (steuererkl finds Steuererklaerung in both). @YEAR is the year in the file
+# name, or else of the file. Your own lines go in $INBOX_RULES_FILE and come first.
+INBOX_RULES_FILE="000_SYSTEM/010_RULES/INBOX_RULES.txt"
+read -r -d '' INBOX_RULES <<'EOF' || true
+steuerbescheid,steuererkl,lohnsteuerbescheinigung,finanzamt,tax return,tax assessment|600_FINANCE/650_TAX/@YEAR
+gehaltsabrechnung,lohnabrechnung,entgeltabrechnung,verdienstabrechnung,payslip,kontoauszug,bank statement,account statement|600_FINANCE/640_STATEMENTS/@YEAR
+rechnung,invoice,faktura|600_FINANCE/620_INVOICES/@YEAR
+quittung,kassenbon,kassenbeleg,receipt|600_FINANCE/630_RECEIPTS/@YEAR
+reisepass,personalausweis,aufenthaltstitel,meldebescheinigung,geburtsurkunde,passport,birth certificate|300_PERSONAL/310_ID_AND_LEGAL
+krankenkasse,krankenversicherung,arztbrief,befund,impfpass,health insurance,medical report|300_PERSONAL/320_HEALTH
+mietvertrag,nebenkostenabrechnung,hausverwaltung,rental agreement|300_PERSONAL/330_HOME
+fahrzeugschein,fahrzeugbrief,zulassungsbescheinigung,kfz versicherung,hauptuntersuchung,car insurance|300_PERSONAL/340_VEHICLE
+zeugnis,zertifikat,diplom,certificate of completion|300_PERSONAL/350_EDUCATION
+bordkarte,boarding pass,flugticket,hotelbuchung,buchungsbest,booking confirmation|300_PERSONAL/360_TRAVEL
+EOF
+
+inbox_all_rules() { # own rules first; comments, blank lines and bad lines dropped
+  local words dest
+  {
+    if [ -f "$TARGET/$INBOX_RULES_FILE" ] && ! path_has_link "$INBOX_RULES_FILE"; then
+      tr -d '\r' < "$TARGET/$INBOX_RULES_FILE" | sed -e 's/#.*$//'
+      echo ""
+    fi
+    printf '%s\n' "$INBOX_RULES"
+  } | while IFS='|' read -r words dest; do
+    dest="$(printf '%s' "$dest" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    if [ -n "$words" ] && inbox_dest_ok "$dest"; then printf '%s|%s\n' "$(plain_words "$words")" "$dest"; fi
+  done
+}
+
+plain_words() { printf '%s' "$1" | tr '[:upper:]_.-' '[:lower:]   ' | tr -s ' '; }
+
+inbox_dest_ok() { # a place inside a zone, but not the inbox itself
+  case "/$1/" in *//*|*/../*|*/./*) return 1 ;; esac
+  if [ "${1%%/*}" = "800_INBOX" ]; then return 1; fi
+  in_csv "${1%%/*}" "$(zone_names | tr '\n' ',')"
+}
+
+inbox_year() { # inbox_year <name> : from the name, or else the file's own date
+  local y
+  y="$(printf '%s' "$1" | sed -n 's/^\(.*[^0-9]\)\{0,1\}\(20[0-9][0-9]\)\([^0-9].*\)\{0,1\}$/\2/p')"
+  if [ -z "$y" ]; then y="$(printf '%s' "$1" | sed -n 's/^\(.*[^0-9]\)\{0,1\}\(20[0-9][0-9]\)[01][0-9][0-3][0-9]\([^0-9].*\)\{0,1\}$/\2/p')"; fi
+  if [ -z "$y" ]; then
+    if stat --version > /dev/null 2>&1; then y="$(date -r "$TARGET/800_INBOX/$1" +%Y)"; else y="$(stat -f %Sm -t %Y "$TARGET/800_INBOX/$1")"; fi
+  fi
+  printf '%s' "$y"
+}
+
+# Which documents contain the words? Spotlight has already read them, PDFs
+# included. Writes "name TAB destination TAB word" lines.
+inbox_read_texts() {
+  local words dest w found
+  local -a list
+  if ! command -v mdfind > /dev/null 2>&1; then return 0; fi
+  while IFS='|' read -r words dest; do
+    IFS=',' read -ra list <<< "$words"
+    for w in "${list[@]}"; do
+      w="${w# }"; w="${w% }"
+      case "$w" in ""|*[!a-z0-9\ ]*) continue ;; esac
+      while IFS= read -r found; do
+        # Directly in the inbox? Compared by the folder's name, because macOS
+        # can write the path to the same folder in more than one way.
+        case "$found" in */800_INBOX/*) ;; *) continue ;; esac
+        case "${found##*/800_INBOX/}" in ""|*/*) continue ;; esac
+        printf '%s\t%s\t%s\n' "${found##*/}" "$dest" "$w"
+      done <<< "$(mdfind -onlyin "$TARGET/800_INBOX" "kMDItemTextContent == \"*$w*\"cd" 2>/dev/null || true)"
+    done
+  done < "$IMPORT_TMP/rules"
+}
+
+# Spotlight needs a minute or two for a new file. Its own reader can be asked
+# directly; that takes a moment per document, so only for those that need it.
+DIRECT_READS=0
+inbox_read_one() {
+  local name="$1" text words dest w
+  local -a list
+  case "$(plain_words "${name##*.}")" in pdf|txt|md|rtf|doc|docx|odt|pages|html|htm|eml) ;; *) return 0 ;; esac
+  if ! command -v mdimport > /dev/null 2>&1 || [ "$DIRECT_READS" -ge 50 ]; then return 0; fi
+  if NAME_="$name" awk -F'\t' '$1 == ENVIRON["NAME_"] { found = 1 } END { exit !found }' "$IMPORT_TMP/texts"; then return 0; fi
+  DIRECT_READS=$((DIRECT_READS + 1))
+  text="$(mdimport -t -d3 "$TARGET/800_INBOX/$name" 2>&1 | sed -n 's/^ *kMDItemTextContent = //p' | sed 's/\\n/ /g' || true)"
+  if [ -z "$text" ]; then return 0; fi
+  text="$(plain_words "$text")"
+  while IFS='|' read -r words dest; do
+    IFS=',' read -ra list <<< "$words"
+    for w in "${list[@]}"; do
+      w="${w# }"; w="${w% }"
+      if [ -z "$w" ]; then continue; fi
+      case "$text" in *"$w"*) printf '%s\t%s\t%s\n' "$name" "$dest" "$w" >> "$IMPORT_TMP/texts" ;; esac
+    done
+  done < "$IMPORT_TMP/rules"
+}
+
+# Sets SUGGESTION (empty: unsure) and BECAUSE.
+inbox_suggest() {
+  local name="$1" plain words dest w p short places
+  local -a list
+  SUGGESTION=""; BECAUSE="no rule fits"
+  if [ -L "$TARGET/800_INBOX/$name" ]; then BECAUSE="a link"; return 0; fi
+  case "$name" in IMPORT_REVIEW|FROM_*) BECAUSE="from an import, look inside"; return 0 ;; esac
+  plain="$(plain_words "$name")"
+  while IFS='|' read -r words dest; do
+    IFS=',' read -ra list <<< "$words"
+    for w in "${list[@]}"; do
+      w="${w# }"; w="${w% }"
+      if [ -z "$w" ]; then continue; fi
+      case "$plain" in *"$w"*) SUGGESTION="$dest"; BECAUSE="name: $w"; break 2 ;; esac
+    done
+  done < "$IMPORT_TMP/rules"
+  if [ -z "$SUGGESTION" ]; then
+    while IFS= read -r p; do
+      short="$(plain_words "${p#*_}")"
+      if [ "${#short}" -lt 4 ]; then continue; fi
+      case " $plain " in *" $short "*) SUGGESTION="$PROJECTS_ZONE/$p"; BECAUSE="name of the project"; break ;; esac
+    done <<< "$(existing_project_folders)"
+  fi
+  if [ -z "$SUGGESTION" ] && [ -f "$TARGET/800_INBOX/$name" ]; then
+    case "$name" in
+      *.[tT][tT][fF]|*.[oO][tT][fF]|*.[wW][oO][fF][fF]|*.[wW][oO][fF][fF]2) SUGGESTION="400_ASSETS/430_FONTS"; BECAUSE="a font" ;;
+      *)
+        inbox_read_one "$name"
+        # Text says less than a name, so it has to point to one place only.
+        places="$(NAME_="$name" awk -F'\t' '$1 == ENVIRON["NAME_"] { print $2 }' "$IMPORT_TMP/texts" | sort -u)"
+        case "$(printf '%s\n' "$places" | count_lines)" in
+          0) ;;
+          1) SUGGESTION="$places"; BECAUSE="text: $(NAME_="$name" awk -F'\t' '$1 == ENVIRON["NAME_"] { print $3; exit }' "$IMPORT_TMP/texts")" ;;
+          *) BECAUSE="its text fits several places" ;;
+        esac ;;
+    esac
+  fi
+  case "$SUGGESTION" in *@YEAR*) SUGGESTION="${SUGGESTION//@YEAR/$(inbox_year "$name")}" ;; esac
+}
+
+inbox_move() { # inbox_move <name> <destination folder> ; never replaces anything
+  local from="$TARGET/800_INBOX/$1" to="$2/$1"
+  if path_has_link "$2"; then warn "  FAILED   $1: '$2' goes through a link"; return 1; fi
+  if [ -e "$TARGET/$to" ] || [ -L "$TARGET/$to" ]; then
+    if [ -f "$from" ] && cmp -s "$from" "$TARGET/$to"; then
+      log "  note     $1 is already there with the same content; the one in the inbox was left"
+    else
+      warn "  FAILED   $1: $2 already has something with this name"
+    fi
+    return 1
+  fi
+  if ! mkdir -p "$TARGET/$2" 2>/dev/null; then warn "  FAILED   $1: could not create $2"; return 1; fi
+  if [ -d "$from" ]; then
+    if ! mv "$from" "$TARGET/$to" 2>/dev/null; then warn "  FAILED   $1"; return 1; fi
+  # The second name is given first and the old one removed after that, so
+  # another file is never replaced and the file never has no name.
+  elif link "$from" "$TARGET/$to" 2>/dev/null; then
+    rm -f "$from"
+  else
+    warn "  FAILED   $1: could not be moved safely (locked, or a drive without hard links)"
+    return 1
+  fi
+  log "  moved    800_INBOX/$1  ->  $to"
+  printf 'Moved: 800_INBOX/%s -> %s\n' "$1" "$to" >> "$IMPORT_TMP/moved"
+}
+
+run_inbox() {
+  local name total=0 known=0 answer moved=0 asked
+
+  log "BDOS v$BDOS_VERSION - inbox"
+  log "Target: $TARGET"
+  log ""
+  if has_v1_layout || [ ! -d "$TARGET/800_INBOX" ]; then
+    warn "ERROR: no v2 inbox in '$TARGET'. Run ./$SCRIPT_NAME verify."
+    exit 1
+  fi
+  IMPORT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/bdos_import.XXXXXX")"
+  trap on_exit EXIT
+  inbox_all_rules > "$IMPORT_TMP/rules"
+  : > "$IMPORT_TMP/moved"
+  (cd "$TARGET/800_INBOX" && find . -mindepth 1 -maxdepth 1 ! -name '.*' ! -name '*[[:cntrl:]]*' | sed 's|^\./||' | sort) > "$IMPORT_TMP/items"
+  if [ -n "$(cd "$TARGET/800_INBOX" && find . -mindepth 1 -maxdepth 1 -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" | head -n 1)" ]; then
+    log "  note     something here has a line break or tab in its name and is left out; rename it in Finder"
+  fi
+  if [ ! -s "$IMPORT_TMP/items" ]; then log "Done. The inbox is empty."; return 0; fi
+  inbox_read_texts > "$IMPORT_TMP/texts"
+
+  # The questions use standard input, so the list comes in on number 3.
+  while IFS= read -r name <&3; do
+    total=$((total + 1))
+    inbox_suggest "$name"
+    if [ -n "$SUGGESTION" ]; then
+      known=$((known + 1))
+      log "  $name  ->  $SUGGESTION  ($BECAUSE)"
+    else
+      log "  $name  ->  ?  ($BECAUSE)"
+    fi
+    if [ "$APPLY" -ne 1 ]; then continue; fi
+    asked=0
+    while :; do
+      asked=$((asked + 1))
+      if [ "$asked" -gt 3 ]; then log "    Left in the inbox."; break; fi
+      if [ -n "$SUGGESTION" ]; then printf '    Move it there? [y] yes  [Enter] leave it  [q] stop  or type another folder: '
+      else printf '    [Enter] leave it  [q] stop  or type a folder: '; fi
+      if ! IFS= read -r answer; then answer="q"; fi
+      if [ "$PRETTY" -ne 1 ] || [ ! -t 0 ]; then echo ""; fi
+      answer="${answer%/}"
+      case "$answer" in
+        "") break ;;
+        q|Q) break 2 ;;
+        y|Y|yes|j|J|ja)
+          if [ -z "$SUGGESTION" ]; then log "    There is no suggestion; type a folder."; continue; fi
+          if inbox_move "$name" "$SUGGESTION"; then moved=$((moved + 1)); fi
+          break ;;
+        *)
+          answer="${answer#"$TARGET/"}"
+          if inbox_dest_ok "$answer" && [ -d "$TARGET/$answer" ]; then
+            if inbox_move "$name" "$answer"; then moved=$((moved + 1)); fi
+            break
+          fi
+          log "    There is no folder '$answer' in BDOS. Example: 300_PERSONAL/330_HOME" ;;
+      esac
+    done
+  done 3< "$IMPORT_TMP/items"
+
+  log ""
+  if [ "$APPLY" -ne 1 ]; then
+    log "$total item(s), a suggestion for $known. Nothing was moved."
+    log "Decide one by one:  ./$SCRIPT_NAME inbox --apply"
+    log "Your own rules:     $INBOX_RULES_FILE, lines like  telekom,vodafone|300_PERSONAL/330_HOME"
+    return 0
+  fi
+  if [ "$moved" -gt 0 ]; then write_run_log "inbox" < "$IMPORT_TMP/moved"; fi
+  log "Done. $moved moved, the rest is still in the inbox."
+}
+
+# ---------------------------------------------------------------------------
 # import (copy from another drive or an older BDOS, v1 or v2)
 # ---------------------------------------------------------------------------
 IMPORT_REVIEW="800_INBOX/IMPORT_REVIEW"
@@ -1672,7 +2344,9 @@ import_cleanup() {
 # without names holding control characters (those are reported separately).
 # Sorted, so that of two clashing files the same one wins on every run.
 import_find() { # import_find <find tests...>
+  # Bash 3.2 stops at an empty list, hence the +.
   (cd "$IMPORT_SOURCE" && find . -mindepth 1 \
+    ${SKIP_TESTS[@]+"${SKIP_TESTS[@]}"} \
     \( -name .DS_Store -o -name .Spotlight-V100 -o -name .fseventsd -o -name .Trashes \
        -o -name .TemporaryItems -o -name .DocumentRevisions-V100 -o -name .VolumeIcon.icns \
        -o -name .localized -o -name .apdisk -o -name .com.apple.timemachine.donotpresent \
@@ -1938,6 +2612,13 @@ import_check_source() { # stop at once when the drive is gone
   exit 6
 }
 
+import_check_target() { # the same for a tree on an external drive
+  if [ -d "$TARGET/000_SYSTEM" ] && [ -d "$IMPORT_STAGE" ]; then return 0; fi
+  warn "STOPPED: '$TARGET' is no longer there. Was the drive disconnected?"
+  warn "Reconnect it and run the same command again; finished files are recognised."
+  exit 6
+}
+
 import_progress() { # at most one line every five seconds
   if [ "$PRETTY" -eq 1 ]; then progress_bar "$@"; return 0; fi
   if [ $((SECONDS - IMPORT_TICK)) -lt 5 ]; then return 0; fi
@@ -1957,6 +2638,7 @@ import_copy_batch() {
       continue
     fi
     import_check_source
+    import_check_target
     import_record FAILED - "$from" "$to"
     free="$(df -Pk "$TARGET" | awk 'NR == 2 { print $4 }')"
     if [ "$free" -lt 10240 ]; then
@@ -1968,6 +2650,7 @@ import_copy_batch() {
   cut -f 1 "$IMPORT_TMP/staged" > "$IMPORT_TMP/h.copy.list"
   import_hashes "$IMPORT_SOURCE" "$IMPORT_TMP/h.src.list" > "$IMPORT_TMP/h.src"
   import_check_source
+  import_check_target
   import_hashes "$IMPORT_STAGE/f" "$IMPORT_TMP/h.copy.list" > "$IMPORT_TMP/h.copy"
   awk -F'\t' '
     FILENAME == ARGV[1] { s[$2] = $1; next }
@@ -2090,10 +2773,40 @@ import_sizes() { # import_sizes <root> <list> : prints bytes TAB path
   (cd "$1" && sed -e 's|^|./|' "$2" | tr '\n' '\0' | xargs -0 "${tool[@]}" 2>/dev/null || true) | sed -e "s|${TAB}\./|${TAB}|"
 }
 
-run_import() {
-  local src_real target_real need free total taken links skipped bad_names unreadable special
-  local from to manifest old final_bad clashes
+# --skip: a path from the top of the source leaves out that folder; a bare name
+# that is not at the top leaves out every folder with that name.
+import_skips() {
+  local s glob
+  : > "$IMPORT_TMP/skipped"
+  for s in ${SKIP_FOLDERS[@]+"${SKIP_FOLDERS[@]}"}; do
+    s="${s#"$IMPORT_SOURCE/"}"
+    s="${s#./}"
+    case "$s" in ""|/*|../*|*/../*|..) warn "ERROR: --skip '$s': give a folder inside the source, like 500_AGENTS"; exit 2 ;; esac
+    glob="$(printf '%s' "$s" | sed -e 's/[][*?\\]/\\&/g')"
+    if [ -e "$IMPORT_SOURCE/$s" ]; then
+      SKIP_TESTS=(${SKIP_TESTS[@]+"${SKIP_TESTS[@]}"} -path "./$glob" -prune -o)
+      printf '%s\n' "$s" >> "$IMPORT_TMP/skipped"
+    else
+      case "$s" in */*) warn "ERROR: --skip '$s': there is no such folder in the source"; exit 2 ;; esac
+      SKIP_TESTS=(${SKIP_TESTS[@]+"${SKIP_TESTS[@]}"} -type d -name "$glob" -prune -o)
+      printf 'every folder named %s\n' "$s" >> "$IMPORT_TMP/skipped"
+    fi
+  done
+}
 
+import_warn_logins() { # names that usually hold logins or keys
+  local n
+  cut -f 1 "$IMPORT_TMP/files" | grep -E '(^|/)(\.env(\.(local|production|development|staging))?|auth\.json|\.?credentials(\.json)?|id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.npmrc|\.pypirc)$|\.(p12|keychain-db)$' \
+    | grep -v '/node_modules/' > "$IMPORT_TMP/logins" || true
+  n="$(count_lines < "$IMPORT_TMP/logins")"
+  if [ "$n" -eq 0 ]; then return 0; fi
+  log "May hold passwords or keys ($n file(s)); BDOS is no place for them:"
+  head -n 10 "$IMPORT_TMP/logins" | sed -e 's/^/  /'
+  if [ "$n" -gt 10 ]; then log "  ... and $((n - 10)) more"; fi
+}
+
+resolve_source() { # checks IMPORT_SOURCE and makes it the real place
+  local src_real target_real
   # shellcheck disable=SC2088
   case "$IMPORT_SOURCE" in "~/"*) IMPORT_SOURCE="$HOME/${IMPORT_SOURCE:2}" ;; esac
   if [ ! -d "$IMPORT_SOURCE" ]; then
@@ -2108,12 +2821,19 @@ run_import() {
     */DDOS*) warn "SAFETY ABORT: source '$src_real' is the legacy DDOS tree."; exit 1 ;;
   esac
   IMPORT_SOURCE="$src_real"
+}
+
+run_import() {
+  local need free total taken links skipped bad_names unreadable special
+  local from to manifest old final_bad clashes
+
+  resolve_source
   if ! looks_like_bdos_root || has_v1_layout; then
     warn "ERROR: '$TARGET' is not a BDOS v2 tree. Run ./$SCRIPT_NAME --target \"$TARGET\" first."
     exit 1
   fi
 
-  IMPORT_OTHER="$(normalise_project_name "${src_real##*/}")"
+  IMPORT_OTHER="$(normalise_project_name "${IMPORT_SOURCE##*/}")"
   IMPORT_OTHER="800_INBOX/FROM_${IMPORT_OTHER:-DRIVE}"
   IMPORT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/bdos_import.XXXXXX")"
   trap on_exit EXIT
@@ -2128,6 +2848,8 @@ run_import() {
   log "Target: $TARGET"
   log ""
 
+  log "Looking through the files. With many of them this takes a few minutes."
+  import_skips
   import_build_map
   import_check_repos
   # ._name files only carry macOS metadata of "name"; cp takes that along.
@@ -2136,17 +2858,18 @@ run_import() {
   import_find ! -type f ! -type d ! -type l | import_map_paths | cut -f 1 > "$IMPORT_TMP/special"
   # Empty folders matter inside projects (Git needs them), not as v1 scaffolding.
   import_find -type d -empty | awk -F/ '($1 == "200_PROJECTS" && NF > 1) || NF > 2' | import_map_paths > "$IMPORT_TMP/dirs"
-  (cd "$IMPORT_SOURCE" && find . -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" -print 2>/dev/null) \
+  (cd "$IMPORT_SOURCE" && find . -mindepth 1 ${SKIP_TESTS[@]+"${SKIP_TESTS[@]}"} -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" -print 2>/dev/null) \
     | tr '\r\t' '??' > "$IMPORT_TMP/names" || true
 
-  : > "$IMPORT_TMP/new"; : > "$IMPORT_TMP/taken"
+  exec 4> "$IMPORT_TMP/new" 5> "$IMPORT_TMP/taken"
   while IFS="$TAB" read -r from to _; do
     if [ -e "$TARGET/$to" ] || [ -L "$TARGET/$to" ]; then
-      printf '%s\t%s\n' "$from" "$to" >> "$IMPORT_TMP/taken"
+      printf '%s\t%s\n' "$from" "$to" >&5
     else
-      printf '%s\t%s\n' "$from" "$to" >> "$IMPORT_TMP/new"
+      printf '%s\t%s\n' "$from" "$to" >&4
     fi
   done < "$IMPORT_TMP/files"
+  exec 4>&- 5>&-
   total="$(count_lines < "$IMPORT_TMP/files")"
   taken="$(count_lines < "$IMPORT_TMP/taken")"
   # Two source files that end up under the same name (macOS ignores case).
@@ -2156,6 +2879,7 @@ run_import() {
   special="$(count_lines < "$IMPORT_TMP/special")"
   bad_names="$(grep -c '^\./' "$IMPORT_TMP/names" || true)"
   unreadable="$(count_lines < "$IMPORT_TMP/unreadable")"
+  log ""
 
   if [ "$LIST_FILES" -eq 1 ]; then
     awk -F'\t' '{ print "  " $1 "  ->  " $2 }' "$IMPORT_TMP/files" "$IMPORT_TMP/links" | log_lines
@@ -2171,6 +2895,11 @@ run_import() {
     log "Left on the source, because a different version of this Git repository is already here:"
     sed -e 's/^/  /' "$IMPORT_TMP/skip"
   fi
+  if [ -s "$IMPORT_TMP/skipped" ]; then
+    log "Left out, as you asked:"
+    sed -e 's/^/  /' "$IMPORT_TMP/skipped"
+  fi
+  import_warn_logins
   if [ -s "$IMPORT_TMP/worktrees" ]; then
     log "Linked Git worktrees: they point to a repository elsewhere, run 'git worktree repair' there afterwards:"
     sed -e 's/^/  /' "$IMPORT_TMP/worktrees"
@@ -2200,7 +2929,9 @@ run_import() {
   if [ "$APPLY" -ne 1 ]; then
     log ""
     log "See every file:  add --list"
-    log "Copy it:         ./$SCRIPT_NAME import \"$IMPORT_SOURCE\" --target \"$TARGET\" --apply"
+    if [ "$total" -gt 100000 ]; then log "That is a lot of files. Leave a folder out with, for example: --skip node_modules"; fi
+    if [ -s "$IMPORT_TMP/skipped" ]; then log "Copy it:         the same command again, with --apply at the end"
+    else log "Copy it:         ./$SCRIPT_NAME import \"$IMPORT_SOURCE\" --target \"$TARGET\" --apply"; fi
     return 0
   fi
 
@@ -2241,6 +2972,7 @@ run_import() {
     printf 'result\tsha256\tsource\tdestination\n'
     cat "$IMPORT_TMP/journal"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (Git repository differs)${TAB}-${TAB}/" "$IMPORT_TMP/skip"
+    sed -e "s/\$/${TAB}-/" -e "s/^/left out by --skip${TAB}-${TAB}/" "$IMPORT_TMP/skipped"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (socket, pipe or device)${TAB}-${TAB}/" "$IMPORT_TMP/special"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (name)${TAB}-${TAB}/" "$IMPORT_TMP/names"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (unreadable)${TAB}-${TAB}/" "$IMPORT_TMP/unreadable"
@@ -2268,24 +3000,282 @@ run_import() {
 }
 
 import_drop_sidecars() { # leave out ._name where name itself exists
-  local p base dir
-  while IFS= read -r p; do
-    base="${p##*/}"
-    case "$base" in
-      ._?*)
-        dir="${p%"$base"}"
-        if [ -e "$IMPORT_SOURCE/$dir${base#._}" ]; then continue; fi
-        ;;
+  cat > "$IMPORT_TMP/withsidecars"
+  awk '
+    { base = $0; sub(/.*\//, "", base); side = (substr(base, 1, 2) == "._" && length(base) > 2) }
+    NR == FNR { if (side) want[substr($0, 1, length($0) - length(base)) substr(base, 3)] = 1; next }
+    FNR == 1 { pass++ }
+    pass == 1 { if ($0 in want) have[$0] = 1; next }
+    { if (side && (substr($0, 1, length($0) - length(base)) substr(base, 3)) in have) next; print }
+  ' "$IMPORT_TMP/withsidecars" "$IMPORT_TMP/withsidecars" "$IMPORT_TMP/withsidecars"
+}
+
+# ---------------------------------------------------------------------------
+# drive, duplicates, search: these only read
+# ---------------------------------------------------------------------------
+scratch() { # a temporary folder that is removed at the end
+  IMPORT_TMP="$(mktemp -d "${TMPDIR:-/tmp}/bdos_import.XXXXXX")"
+  trap on_exit EXIT
+  : > "$IMPORT_TMP/unreadable"; : > "$IMPORT_TMP/skip"
+}
+
+file_facts() { # file_facts <root> <list> : bytes TAB modified TAB path
+  local -a tool
+  if [ ! -s "$2" ]; then return 0; fi
+  if stat --version > /dev/null 2>&1; then tool=(stat --printf '%s\t%Y\t%n\n'); else tool=(stat -f "%z${TAB}%m${TAB}%N"); fi
+  (cd "$1" && sed -e 's|^|./|' "$2" | tr '\n' '\0' | xargs -0 "${tool[@]}" 2>/dev/null || true) | sed -e "s|${TAB}\./|${TAB}|"
+}
+
+tree_files() { # every file of this tree, without caches that tools rebuild
+  (IMPORT_SOURCE="$TARGET"; import_find -type f) | grep -vE '(^|/)(node_modules|\.git)/|^\.bdos-' || true
+}
+
+show_some() { # show_some <file> <how many> : the rest is only counted
+  local all
+  all="$(count_lines < "$1")"
+  if [ "$LIST_FILES" -eq 1 ]; then log_lines < "$1"; return 0; fi
+  head -n "$2" "$1" | log_lines
+  if [ "$all" -gt "$2" ]; then log "  ... and $((all - $2)) more (--list shows all)"; fi
+}
+
+# What BDOS writes itself, and what other tools can rebuild.
+DRIVE_SKIP='(^|/)(node_modules|\.git)/|^\.bdos-|030_CHANGELOG/|09_CHANGELOG/|^(README|AGENTS|CLAUDE)\.md$|^000_SYSTEM/BDOS_PROJECTS\.txt$'
+
+run_drive() {
+  local only_drive only_mac differ unsure same f
+  log "BDOS v$BDOS_VERSION - drive"
+  resolve_source
+  if ! looks_like_bdos_root || has_v1_layout; then
+    warn "ERROR: '$TARGET' is not a BDOS v2 tree."
+    exit 1
+  fi
+  log "From:   $IMPORT_SOURCE"
+  log "Target: $TARGET"
+  log ""
+  scratch
+  IMPORT_OTHER="$(normalise_project_name "${IMPORT_SOURCE##*/}")"
+  IMPORT_OTHER="800_INBOX/FROM_${IMPORT_OTHER:-DRIVE}"
+  # The same map as for import, so an old v1 drive can be compared too.
+  import_build_map
+  import_find -type f | import_drop_sidecars | grep -vE "$DRIVE_SKIP" \
+    | import_map_paths | cut -f 1,2 > "$IMPORT_TMP/there" || true
+  tree_files | grep -vE "$DRIVE_SKIP" > "$IMPORT_TMP/here" || true
+  cut -f 1 "$IMPORT_TMP/there" > "$IMPORT_TMP/there.names"
+  file_facts "$IMPORT_SOURCE" "$IMPORT_TMP/there.names" > "$IMPORT_TMP/there.facts"
+  file_facts "$TARGET" "$IMPORT_TMP/here" > "$IMPORT_TMP/here.facts"
+  # Two seconds of tolerance: exFAT stores no finer time.
+  awk -F'\t' -v OFS='\t' '
+    FILENAME == ARGV[1] { size[$3] = $1; time[$3] = $2; next }
+    FILENAME == ARGV[2] { hsize[$3] = $1; htime[$3] = $2; next }
+    FILENAME == ARGV[3] {
+      seen[$2] = 1
+      if (!($2 in hsize)) print "only-drive", $1, $2
+      else if (size[$1] != hsize[$2]) print "different", $1, $2
+      else { d = time[$1] - htime[$2]; if (d < 0) d = -d; print (d <= 2 ? "same" : "unsure"), $1, $2 }
+      next
+    }
+    !($0 in seen) { print "only-mac", "-", $0 }
+  ' "$IMPORT_TMP/there.facts" "$IMPORT_TMP/here.facts" "$IMPORT_TMP/there" "$IMPORT_TMP/here" > "$IMPORT_TMP/result"
+  if [ "$FULL" -eq 1 ]; then
+    log "Comparing contents, this can take a while ..."
+    awk -F'\t' '$1 == "same" || $1 == "unsure" { print $2 }' "$IMPORT_TMP/result" > "$IMPORT_TMP/c1"
+    awk -F'\t' '$1 == "same" || $1 == "unsure" { print $3 }' "$IMPORT_TMP/result" > "$IMPORT_TMP/c2"
+    import_hashes "$IMPORT_SOURCE" "$IMPORT_TMP/c1" > "$IMPORT_TMP/h1"
+    import_hashes "$TARGET" "$IMPORT_TMP/c2" > "$IMPORT_TMP/h2"
+    awk -F'\t' -v OFS='\t' '
+      FILENAME == ARGV[1] { a[$2] = $1; next }
+      FILENAME == ARGV[2] { b[$2] = $1; next }
+      $1 == "same" || $1 == "unsure" { $1 = (a[$2] != "" && a[$2] == b[$3]) ? "same" : "different" }
+      { print }' "$IMPORT_TMP/h1" "$IMPORT_TMP/h2" "$IMPORT_TMP/result" > "$IMPORT_TMP/result2"
+    cat "$IMPORT_TMP/result2" > "$IMPORT_TMP/result"
+  fi
+  only_drive="$(drive_part only-drive "Only on the drive")"
+  only_mac="$(drive_part only-mac "Only here")"
+  differ="$(drive_part different "Different")"
+  unsure="$(drive_part unsure "Same size, other date")"
+  same="$(grep -c "^same$TAB" "$IMPORT_TMP/result" || true)"
+  for f in only-drive only-mac different unsure; do
+    if [ -s "$IMPORT_TMP/part.$f" ]; then log_lines < "$IMPORT_TMP/title.$f"; show_some "$IMPORT_TMP/part.$f" 10; log ""; fi
+  done
+  if [ -s "$IMPORT_TMP/unreadable" ]; then warn "Could not read everything:"; sed -e 's/^/  /' "$IMPORT_TMP/unreadable" >&2; fi
+  log "$same the same, $only_drive only on the drive, $only_mac only here, $differ different, $unsure to check."
+  log "Left out: .git, node_modules, and the rules and logs that BDOS writes itself."
+  if [ "$unsure" -gt 0 ]; then log "Same size, other date: ./$SCRIPT_NAME drive --full looks at the contents."; fi
+  if [ -s "$IMPORT_TMP/unreadable" ]; then exit 6; fi
+  if [ $((only_drive + only_mac + differ + unsure)) -gt 0 ]; then exit 5; fi
+  log "Done. Both sides match."
+}
+
+drive_part() { # writes one part of the result to files, prints its size
+  awk -F'\t' -v k="$1" '$1 == k { print "  " $3 }' "$IMPORT_TMP/result" | sort > "$IMPORT_TMP/part.$1"
+  printf '%s\n' "$2" > "$IMPORT_TMP/title.$1"
+  count_lines < "$IMPORT_TMP/part.$1"
+}
+
+run_duplicates() {
+  local groups wasted
+  log "BDOS v$BDOS_VERSION - duplicates"
+  log "Target: $TARGET"
+  log ""
+  scratch
+  # The one-line CLAUDE.md files are the same on purpose.
+  tree_files | grep -vE '(^|/)CLAUDE\.md$' > "$IMPORT_TMP/all" || true
+  import_sizes "$TARGET" "$IMPORT_TMP/all" > "$IMPORT_TMP/sizes"
+  # Only files of the same size can be equal, so only those are read.
+  awk -F'\t' 'NR == FNR { n[$1]++; next } $1 > 0 && n[$1] > 1 { print $2 }' \
+    "$IMPORT_TMP/sizes" "$IMPORT_TMP/sizes" > "$IMPORT_TMP/candidates"
+  if [ -s "$IMPORT_TMP/candidates" ]; then log "Reading $(count_lines < "$IMPORT_TMP/candidates") files of equal size ..."; log ""; fi
+  import_hashes "$TARGET" "$IMPORT_TMP/candidates" > "$IMPORT_TMP/hashes"
+  # One line per file: wasted bytes of its group, group, path. Largest first.
+  awk -F'\t' -v OFS='\t' '
+    FILENAME == ARGV[1] { size[$2] = $1; next }
+    FNR == 1 { pass++ }
+    pass == 1 { n[$1]++; next }
+    n[$1] > 1 { printf "%.0f\t%s\t%s\t%s\n", (n[$1] - 1) * size[$2], $1, size[$2], $2 }
+  ' "$IMPORT_TMP/sizes" "$IMPORT_TMP/hashes" "$IMPORT_TMP/hashes" | sort -t "$TAB" -k 1,1nr -k 2,2 -k 4,4 > "$IMPORT_TMP/groups"
+  if [ ! -s "$IMPORT_TMP/groups" ]; then log "Done. No two files have the same content."; return 0; fi
+  groups="$(cut -f 2 "$IMPORT_TMP/groups" | sort -u | count_lines)"
+  wasted="$(awk -F'\t' '!($2 in s) { s[$2] = 1; w += $1 } END { printf "%.1f", w / 1000000 }' "$IMPORT_TMP/groups")"
+  awk -F'\t' -v all="$LIST_FILES" '
+    $2 != last { last = $2; g++; if (all || g <= 20) printf "%s%s each\n", (g > 1 ? "\n" : ""), ($3 >= 1000000 ? sprintf("%.1f MB", $3 / 1000000) : $3 >= 1000 ? sprintf("%.0f KB", $3 / 1000) : $3 " bytes") }
+    all || g <= 20 { print "  " $4 }' "$IMPORT_TMP/groups" | log_lines
+  log ""
+  log "$groups group(s) of equal files, $wasted MB could be saved. Nothing was deleted."
+  if [ "$groups" -gt 20 ] && [ "$LIST_FILES" -ne 1 ]; then log "The 20 largest are shown; --list shows all."; fi
+  log "Some copies are meant to be there. Archive one with: ./$SCRIPT_NAME archive <file>"
+}
+
+run_search() {
+  local w query="" names="" first=1 found=0 spotlight=1
+  log "BDOS v$BDOS_VERSION - search"
+  log "Target: $TARGET"
+  log ""
+  scratch
+  tree_files > "$IMPORT_TMP/all"
+  cat "$IMPORT_TMP/all" > "$IMPORT_TMP/names"
+  # Every word has to be there, in any order.
+  for w in "${SEARCH_WORDS[@]}"; do
+    # Name and folder, without regard to case.
+    grep -iF -- "$w" "$IMPORT_TMP/names" > "$IMPORT_TMP/next" || true
+    cat "$IMPORT_TMP/next" > "$IMPORT_TMP/names"
+    # Plain notes are read directly, so a note from a minute ago is found.
+    if [ "$first" -eq 1 ]; then grep -iE '\.(md|txt|csv|html?|json|ya?ml|sh|ts|js|py)$' "$IMPORT_TMP/all" > "$IMPORT_TMP/texts" || true; first=0; fi
+    if [ -s "$IMPORT_TMP/texts" ]; then
+      (cd "$TARGET" && sed -e 's|^|./|' "$IMPORT_TMP/texts" | tr '\n' '\0' | xargs -0 grep -liF -- "$w" 2>/dev/null || true) | sed 's|^\./||' > "$IMPORT_TMP/next"
+      cat "$IMPORT_TMP/next" > "$IMPORT_TMP/texts"
+    fi
+    case "$w" in *[\"\*\\]*) spotlight=0 ;; esac # these mean something else to Spotlight
+    query="${query:+$query && }kMDItemTextContent == \"*$w*\"cd"
+    names="${names:+$names && }kMDItemFSName == \"*$w*\"cd"
+  done
+  # Spotlight adds PDF, Word and other documents, and umlauts in both spellings.
+  if [ "$spotlight" -eq 1 ] && command -v mdfind > /dev/null 2>&1; then
+    mdfind -onlyin "$TARGET" "$query" 2>/dev/null | search_ours >> "$IMPORT_TMP/texts" || true
+    mdfind -onlyin "$TARGET" "$names" 2>/dev/null | search_ours >> "$IMPORT_TMP/names" || true
+  fi
+  sort -u "$IMPORT_TMP/names" | sed 's/^/  /' > "$IMPORT_TMP/by-name"
+  sort -u "$IMPORT_TMP/texts" | sed 's/^/  /' | grep -vxFf "$IMPORT_TMP/by-name" > "$IMPORT_TMP/by-text" || true
+  if [ ! -s "$IMPORT_TMP/by-name" ]; then sort -u "$IMPORT_TMP/texts" | sed 's/^/  /' > "$IMPORT_TMP/by-text"; fi
+  if [ -s "$IMPORT_TMP/by-name" ]; then log "In the name"; show_some "$IMPORT_TMP/by-name" 25; log ""; found=1; fi
+  if [ -s "$IMPORT_TMP/by-text" ]; then log "In the text"; show_some "$IMPORT_TMP/by-text" 25; log ""; found=1; fi
+  search_limits "$spotlight"
+  if [ "$found" -eq 0 ]; then log "Nothing found in what could be searched."; return 0; fi
+  log "$(count_lines < "$IMPORT_TMP/by-name") by name, $(count_lines < "$IMPORT_TMP/by-text") by text."
+}
+
+search_limits() { # says what the search could not see
+  local documents new state=""
+  documents="$(grep -ciE '\.(pdf|docx?|pages|rtf|odt|xlsx?|numbers|pptx?|key)$' "$IMPORT_TMP/all" || true)"
+  if [ "$documents" -eq 0 ]; then return 0; fi
+  if ! command -v mdfind > /dev/null 2>&1; then state="there is no Spotlight on this computer"
+  elif [ "$1" -ne 1 ]; then state="Spotlight cannot look for \" * or \\"
+  else
+    case "$(mdutil -s "$TARGET" 2>/dev/null || true)" in
+      *"Indexing enabled"*|"") ;;
+      *) state="Spotlight is off for this drive. Switch it on with: sudo mdutil -i on \"$TARGET\"" ;;
     esac
-    printf '%s\n' "$p"
+  fi
+  if [ -n "$state" ]; then
+    log "  note     the text of $documents PDF, Word and other document(s) was NOT searched: $state"
+    return 0
+  fi
+  new="$(cd "$TARGET" && find . -type f \( -iname '*.pdf' -o -iname '*.doc*' -o -iname '*.pages' \) -cmin -10 2>/dev/null | count_lines)"
+  if [ "$new" -gt 0 ]; then log "  note     $new document(s) arrived in the last 10 minutes; Spotlight may not know their text yet"; fi
+}
+
+search_ours() { # Spotlight's full paths as paths in this tree, only real files of it
+  local p real
+  real="/${TARGET#/}/"
+  while IFS= read -r p; do
+    case "$p" in *"$real"*) p="${p#*"$real"}" ;; *) continue ;; esac
+    if grep -qxF -- "$p" "$IMPORT_TMP/all"; then printf '%s\n' "$p"; fi
   done
 }
 
+# ---------------------------------------------------------------------------
+# agents
+# ---------------------------------------------------------------------------
+run_agents() {
+  local p dir tool settings="$HOME/.claude/settings.json" own=0 none=0 words missing=""
+  log "BDOS v$BDOS_VERSION - agents"
+  log "Target: $TARGET"
+  log ""
+  log "Rules at the root"
+  if [ ! -f "$TARGET/AGENTS.md" ]; then setup_todo "AGENTS.md" "missing. Run: ./$SCRIPT_NAME update-docs"
+  elif outdated_docs | grep -xF AGENTS.md > /dev/null; then setup_todo "AGENTS.md" "from another version. Run: ./$SCRIPT_NAME update-docs"
+  else setup_ok "AGENTS.md" "up to date"; fi
+  if claude_md_ok; then setup_ok "CLAUDE.md" "loads AGENTS.md"
+  elif [ -e "$TARGET/CLAUDE.md" ]; then setup_todo "CLAUDE.md" "is your own. Add this line to it: @AGENTS.md"
+  else setup_todo "CLAUDE.md" "missing. Run: ./$SCRIPT_NAME update-docs"; fi
+
+  log ""
+  log "Tools on this Mac"
+  for tool in claude codex cursor; do
+    if ! command -v "$tool" > /dev/null 2>&1; then
+      if [ "$tool" != "cursor" ] || [ ! -d "/Applications/Cursor.app" ]; then continue; fi
+    fi
+    case "$tool" in
+      claude)
+        for words in 'Bash(rm *)' 'Bash(mv *)' 'Bash(git push *)'; do
+          if ! grep -qF -- "$words" "$settings" 2>/dev/null; then missing="${missing:+$missing, }$words"; fi
+        done
+        if [ -z "$missing" ]; then setup_ok "Claude Code" "gets the rules, and settings.json names rm, mv and git push"
+        else setup_todo "Claude Code" "gets the rules, but is not told to ask before $missing. See the README, AI agents"; fi ;;
+      codex) setup_ok "Codex" "reads AGENTS.md in the folder it starts in; projects need their own" ;;
+      cursor) setup_ok "Cursor" "reads AGENTS.md in the folder you open. Check its User Rule by hand, see the README" ;;
+    esac
+    own=$((own + 1))
+  done
+  if [ "$own" -eq 0 ]; then log "  note     none of claude, codex, cursor found here"; fi
+
+  log ""
+  log "Projects"
+  while IFS= read -r p; do
+    dir="$TARGET/$PROJECTS_ZONE/$p"
+    if [ -z "$p" ] || [ -L "$dir" ]; then continue; fi
+    if [ ! -f "$dir/AGENTS.md" ] && [ ! -f "$dir/CLAUDE.md" ]; then none=$((none + 1)); continue; fi
+    if [ ! -f "$dir/AGENTS.md" ]; then
+      setup_todo "$p" "has only a CLAUDE.md; Codex and Cursor see no rules. Run: ./$SCRIPT_NAME template $p software"
+    elif [ -f "$dir/CLAUDE.md" ] && ! grep -q '^@AGENTS\.md' "$dir/CLAUDE.md"; then
+      setup_todo "$p" "its CLAUDE.md does not load its AGENTS.md. Add the line: @AGENTS.md"
+    elif ! grep -q 'BDOS root' "$dir/AGENTS.md"; then
+      setup_todo "$p" "its AGENTS.md does not mention the rules at the BDOS root"
+    else
+      setup_ok "$p" "rules in place"
+    fi
+  done <<< "$(existing_project_folders)"
+  if [ "$none" -gt 0 ]; then log "  note     $none project(s) without rules of their own: Claude Code still gets the root rules, Codex and Cursor do not"; fi
+  log ""
+  if [ "$TODO_COUNT" -eq 0 ]; then log "Done. The rules reach the agents."; else log "$TODO_COUNT thing(s) to do, see above."; fi
+}
+
 case "$COMMAND" in
-  install|new-project|archive|save-projects|update-docs) take_lock ;;
-  import|upgrade) if [ "$APPLY" -eq 1 ]; then take_lock; fi ;;
+  install|new-project|template|archive|save-projects|update-docs) take_lock ;;
+  import|upgrade|inbox) if [ "$APPLY" -eq 1 ]; then take_lock; fi ;;
 esac
 case "$COMMAND" in
+  setup)         run_setup ;;
+  template)      run_template ;;
   install)       run_install; keep_list_copy ;;
   verify)        run_verify ;;
   status)        run_status ;;
@@ -2293,6 +3283,11 @@ case "$COMMAND" in
   new-project)   run_new_project; keep_list_copy ;;
   save-projects) run_save_projects; keep_list_copy ;;
   update-docs)   run_update_docs ;;
+  drive)         run_drive ;;
+  duplicates)    run_duplicates ;;
+  search)        run_search ;;
+  agents)        run_agents ;;
+  inbox)         run_inbox ;;
   import)        run_import ;;
   upgrade)       run_upgrade ;;
 esac

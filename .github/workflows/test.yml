@@ -11,6 +11,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest]
+    timeout-minutes: 25
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -21,8 +22,49 @@ jobs:
           test "$(id -u)" -ne 0
       - name: ShellCheck
         if: runner.os == 'Linux'
-        run: shellcheck -S warning bdos.sh test_bdos.sh test_large.sh
+        run: shellcheck -S warning bdos.sh test_bdos.sh test_large.sh make_package.sh
       - name: Run the sandbox tests
         run: /bin/bash test_bdos.sh
       - name: Import 10,000 files and a 200 MB file
         run: /bin/bash test_large.sh 200
+      - name: Setup check on this machine
+        run: /bin/bash bdos.sh setup --target "$RUNNER_TEMP/BDOS"
+      - name: Inbox reads real documents with macOS's own reader
+        if: runner.os == 'macOS'
+        run: |
+          D="$HOME/Documents/BDOSTEST"
+          /bin/bash bdos.sh --target "$D" --no-projects > /dev/null
+          echo "Schreiben Ihrer Krankenkasse vom Montag" > "$D/800_INBOX/brief.txt"
+          (cd "$D/800_INBOX" && cupsfilter brief.txt > scan1.pdf 2>/dev/null; textutil -convert docx brief.txt -output scan2.docx)
+          /bin/bash bdos.sh inbox --target "$D" | tee out.txt
+          test "$(grep -c '300_PERSONAL/320_HEALTH' out.txt)" -eq 3
+          /bin/bash bdos.sh status --target "$D"
+      - name: Search with the real Spotlight
+        if: runner.os == 'macOS'
+        run: |
+          D="$HOME/Documents/BDOSTEST"
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            /bin/bash bdos.sh search krankenkasse --target "$D" > out.txt
+            if grep -q scan1.pdf out.txt && grep -q scan2.docx out.txt; then break; fi
+            for f in "$D"/800_INBOX/*; do mdimport "$f"; done; sleep 20
+          done
+          cat out.txt; /bin/bash bdos.sh agents --target "$D"; /bin/bash bdos.sh duplicates --target "$D"
+          grep -q scan1.pdf out.txt || echo "::warning::Spotlight had not indexed the PDF in time"
+      - name: No tree where a drive should be
+        if: runner.os == 'macOS'
+        run: |
+          if /bin/bash bdos.sh --target /Volumes/NODRIVE/BDOS; then exit 1; fi
+          sudo mkdir /Volumes/GHOST; sudo chmod 777 /Volumes/GHOST
+          if /bin/bash bdos.sh --target /Volumes/GHOST; then exit 1; fi
+          test -z "$(ls -A /Volumes/GHOST)"
+          hdiutil create -quiet -size 60m -fs APFS -volname REALDRIVE r.dmg; hdiutil attach -quiet r.dmg
+          /bin/bash bdos.sh --target /Volumes/REALDRIVE | tail -3
+          /bin/bash bdos.sh verify --strict --target /Volumes/REALDRIVE | tail -2
+          hdiutil detach -quiet -force /Volumes/REALDRIVE
+      - name: Build the package
+        run: /bin/bash make_package.sh && ls -l dist
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: BDOS-package
+          path: dist/

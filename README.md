@@ -8,7 +8,7 @@
 ![macOS](https://img.shields.io/badge/macOS-built--in_Bash_3.2-1a1b26)
 ![dependencies](https://img.shields.io/badge/dependencies-none-1a1b26)
 
-[New Mac](#new-mac) · [Structure](#structure) · [Commands](#commands) · [Import](#import) · [AI agents](#ai-agents) · [Roadmap](ROADMAP.md)
+[Start here](START_HERE.md) · [New Mac](#new-mac) · [Structure](#structure) · [Commands](#commands) · [Import](#import) · [AI agents](#ai-agents) · [Roadmap](ROADMAP.md)
 
 <img src="docs/terminal.svg" width="820" alt="BDOS in the Terminal: a new project, status and verify">
 
@@ -79,41 +79,37 @@ The same rules are written into `README.md` at the BDOS root on install, and the
 
 ## New Mac
 
-> [!IMPORTANT]
-> Keep the external drive unchanged until you have worked with the new Mac for a while. It is your way back.
+1. `./bdos.sh` builds the tree.
+2. `./bdos.sh import /Volumes/FSM-BDOS` shows what would be copied from your drive, `--apply` copies and checks it.
+3. `./bdos.sh setup` says what is still missing on this Mac.
 
-**Before you wipe the old Mac**
-
-- [ ] Copy everything you still need from `~/BDOS` to the external drive, and open a few files there.
-- [ ] Have a second backup, so the drive is not the only copy.
-- [ ] Push every Git project.
-- [ ] Save the list of apps: `brew bundle dump --file=/Volumes/FSM-BDOS/Brewfile`
-
-**On the new Mac**
-
-1. Finish Apple's setup, install updates, turn on FileVault and Time Machine.
-2. Get this folder from GitHub or the drive and run `./bdos.sh`.
-3. See what would be copied: `./bdos.sh import /Volumes/FSM-BDOS`
-4. Copy it: `./bdos.sh import /Volumes/FSM-BDOS --apply`
-5. Look through `800_INBOX/IMPORT_REVIEW`, then run `./bdos.sh verify`.
-6. Install [Homebrew](https://brew.sh), then your apps: `brew bundle --file=/Volumes/FSM-BDOS/Brewfile`
-7. Set up the agents, see [AI agents](#ai-agents).
+**[The full checklist](docs/NEW_MAC.md)**, with what to do before you wipe the old Mac and what to do if something goes wrong. For later: **[Daily use, alone and with AI agents](docs/DAILY_USE.md)**.
 
 ## Commands
 
 | | Command | What it does |
 |---|---|---|
-| **Start** | `./bdos.sh` | Build the tree, or repair it |
+| **Start** | `./bdos.sh setup` | Is this Mac ready? Checks encryption, backup, space, tools and apps |
+| | `./bdos.sh setup --apply` | Install the apps in your `Brewfile` |
+| | `./bdos.sh` | Build the tree, or repair it |
 | | `./bdos.sh import <folder>` | Show how a drive or old BDOS would be copied in (`--list` for every file) |
 | | `./bdos.sh import <folder> --apply` | Copy it and compare checksums |
-| **Every day** | `./bdos.sh status` | Inbox, projects and structure at a glance |
+| **Every day** | `./bdos.sh status` | Everything at a glance: inbox, projects, rules, backup, drive, space |
+| | `./bdos.sh inbox` | Suggest a home for every file in the inbox |
+| | `./bdos.sh inbox --apply` | Ask about each one, and move what you approve |
 | | `./bdos.sh new-project "Name"` | Add a project with the next free number |
+| | `./bdos.sh new-project "Name" --template software` | The same, with tasks, decisions and an AI handover |
+| | `./bdos.sh template 201_NAME software` | Add those files to a project you already have |
+| | `./bdos.sh search boiler invoice` | Find files by name and by the text inside them |
 | | `./bdos.sh archive 200_PROJECTS/203_NAME` | Archive a finished project, folder or file |
 | **Care** | `./bdos.sh verify` | Check nothing is missing or out of place |
+| | `./bdos.sh drive` | What is missing or different on the external drive (`--full` compares contents) |
+| | `./bdos.sh duplicates` | List files with the same content; deletes nothing |
+| | `./bdos.sh agents` | Check that every AI tool gets the rules |
 | | `./bdos.sh update-docs` | Refresh the rules in an existing tree |
 | | `./bdos.sh save-projects` | Record hand-made project folders in the list |
 
-Add `--target /Volumes/FSM-BDOS` to work on the external drive, and `--dry-run` to preview an install, a new project or an archive. In a terminal BDOS uses colour and symbols; in pipes, logs and for agents it prints plain text (`--plain` and `NO_COLOR` force that).
+Add `--target /Volumes/FSM-BDOS` to work on a tree on an external APFS drive; it works like one on the Mac, and BDOS refuses to start when the drive is not connected. Add `--dry-run` to preview an install, a new project or an archive. In a terminal BDOS uses colour and symbols; in pipes, logs and for agents it prints plain text (`--plain` and `NO_COLOR` force that). Exit code 0 means fine, 1 refused, 2 wrong use, 3 to 6 something to look at; the list is at the top of `bdos.sh`.
 
 **Good habits**
 
@@ -128,6 +124,8 @@ Add `--target /Volumes/FSM-BDOS` to work on the external drive, and `--dry-run` 
 - Old folders go to their v2 homes. What BDOS does not recognise goes to `800_INBOX/FROM_<source>`.
 - Nothing is overwritten. If a different file already has the name, the copy goes to `800_INBOX/IMPORT_REVIEW`.
 - Every copy is compared with its original by SHA-256 before it gets its real name, so a damaged copy never lands among your files. The result is a manifest in `000_SYSTEM/030_CHANGELOG`.
+- `--skip <folder>` leaves a folder out without deleting it, for example `--skip 500_AGENTS`. A bare name that is not at the top, like `--skip node_modules`, leaves out every folder with that name.
+- The plan points out files that usually hold passwords or keys.
 - Interrupted? Run the same command again: finished files are recognised and skipped.
 - Links are copied as links and never followed. A Git repository that already exists here in a different state is left on the source and reported. Sockets, pipes and devices cannot be copied and are listed.
 - Files keep their dates, permissions, Finder tags and other macOS metadata. Folders the import creates keep their date, tags, Finder comment and "only for me" permission; folders that already exist keep their own. The tree you import into has to be on a drive with hard links, such as APFS; exFAT and FAT are refused, because there BDOS could not promise never to overwrite a file. Copying *from* them is fine.
@@ -137,6 +135,32 @@ Add `--target /Volumes/FSM-BDOS` to work on the external drive, and `--dry-run` 
 
 > [!TIP]
 > Tested on Linux with 10,000 files in 500 folders, 100 name clashes and one 5 GB file: 91 seconds after a forced stop, 51 seconds when repeated. A Mac with an external drive will differ. Try it yourself with `./test_large.sh`.
+
+## Inbox
+
+`./bdos.sh inbox` suggests where each file belongs and moves nothing. It looks at the name first (`Rechnung`, `payslip`, the name of a project), then at the text inside, read with what macOS already has, for PDF, Word and text files. A scan that is only a picture has no text to read. If the text fits several places, or nothing fits, it says so instead of guessing.
+
+With `--apply` it asks about each file: `y` moves it, Enter leaves it, `q` stops, or type another folder. A file never replaces another one, and every move is written to `000_SYSTEM/030_CHANGELOG`.
+
+Teach it your own words in `000_SYSTEM/010_RULES/INBOX_RULES.txt`. Your lines come before the built-in ones, and `@YEAR` becomes the year of the file:
+
+```text
+telekom,vodafone|300_PERSONAL/330_HOME
+stadtwerke|600_FINANCE/620_INVOICES/@YEAR
+```
+
+## Project templates
+
+| Template | Adds |
+|---|---|
+| `basic` | `PROJECT.md` `TASKS.md` |
+| `software` | the same, plus `DECISIONS.md` `HANDOVER.md` `AGENTS.md` `CLAUDE.md` |
+| `content` | like software, plus `01_IDEAS` `02_SCRIPT` `03_PRODUCTION` `04_PUBLISHED` |
+| `business` | like software, plus `RESEARCH` `OFFERS` |
+
+`HANDOVER.md` is what lets one AI tool continue where another stopped: every agent reads it first and rewrites it at the end. Without `--template` a project stays an empty folder, and an existing file is never replaced.
+
+For a template of your own, make a folder `400_ASSETS/440_TEMPLATES/PROJECT_PODCAST` and use `--template podcast`. In `.md` and `.txt` files, `{{PROJECT}}` and `{{DATE}}` are filled in.
 
 ## AI agents
 
@@ -225,6 +249,8 @@ Back up before applying. Paths change, so anything that points into BDOS by path
 | `CHANGELOG.md` | What changed and why. |
 | `test_large.sh` | Imports 10,000 files and one 5 GB file in a throwaway folder. Run it by hand before a release. |
 | `archive_v1/` | The v1 documents and installers. Only personal paths were replaced. |
-| `docs/` | The picture above. |
+| `docs/` | The two guides and the picture above. |
+| `Brewfile.example` | The format of your own, private `Brewfile`. |
+| `make_package.sh` | Builds a zip for your drive, with checksums, that installs without GitHub. |
 
 </details>

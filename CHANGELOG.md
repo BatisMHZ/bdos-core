@@ -1,5 +1,32 @@
 # Changelog
 
+## 2.2.1 - 2026-12-25
+
+From the first run on a real Mac, with 1.46 million files.
+
+- `import --skip <folder>` leaves a folder out without deleting it; `--skip node_modules` leaves out every folder with that name.
+- The import plan is faster, says that it is looking, and points out files that usually hold passwords or keys.
+- Fixed: file names were shown as `"//AGENTS.md` on macOS. Only the display was wrong.
+- Fixed: commands in the guides no longer carry `#` comments, which the Terminal of macOS does not accept.
+
+## 2.2.0 - 2026-12-24
+
+- New command `setup`: checks encryption, backup, free space, Git, Homebrew, apps and agent rules, and says how to fix what is missing. `--apply` installs the apps in your Brewfile; it changes no settings.
+- Project templates `basic`, `software`, `content` and `business`, for new projects (`new-project --template`) and existing ones (`template`). Your own templates work too.
+- `status` shows everything at a glance: also agent rules, last backup, external drive, free space, and open tasks and handovers per project. Each point that needs attention names the command for it.
+- New command `inbox`: suggests a home for every file by its name and its text, in German and English. With `--apply` it asks one by one and moves what you approve. Your own rules go in `INBOX_RULES.txt`.
+- New command `drive`: what is missing or different between the tree and the external drive, also for an old v1 drive. `--full` compares contents.
+- New command `duplicates`: lists files with the same content, largest first. Deletes nothing.
+- New command `search`: by name and by text, PDF and Word included.
+- New command `agents`: checks that Claude Code, Codex and Cursor get the rules, for the root and every project.
+- Installation package: `make_package.sh` builds a zip with checksums that installs without GitHub.
+- `START_HERE.md`: how to use BDOS, on one page.
+- Two guides: `docs/NEW_MAC.md` and `docs/DAILY_USE.md`.
+- `setup` never runs a Brewfile that contains more than plain entries, because Homebrew executes it as code, even to check it.
+- `search` says when Spotlight is off or has not read new documents yet, instead of claiming that nothing exists.
+- A tree on an external drive: refused when no drive is connected at `/Volumes/<name>`, and an import stops at once when it is pulled out.
+- Handovers between AI tools: `HANDOVER.md`, `TASKS.md` and `DECISIONS.md`, with rules for agents to read and update them.
+
 ## 2.1.0 - 2026-12-24
 
 - New command `import`: copies a drive or an older BDOS (v1 or v2) into this tree. Plan by default, source only read, nothing overwritten, every copy checked by SHA-256, safe to repeat after an interruption.

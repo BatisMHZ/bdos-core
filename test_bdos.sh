@@ -536,6 +536,14 @@ check "no half files" test -z "$(find "$N" -maxdepth 1 -name '.bdos-staging*')"
 check "drive disconnected: stops at once" test "$?" -eq 6 -a "$(grep -c "FAILED" "$OUT")" -eq 0 -a -n "$(grep "disconnected" "$OUT")"
 mv "$I.gone" "$I"
 expect_exit 5 "reconnected: finishes" "$RUN" import "$I" --target "$N" --apply
+NT="$SANDBOX/exttarget"; "$RUN" --target "$NT" > /dev/null 2>&1; rm -f "$SANDBOX/unplug/n"
+{ echo '#!/bin/bash'; echo "echo x >> '$SANDBOX/unplug/n'"; echo "if [ \"\$(wc -l < '$SANDBOX/unplug/n')\" -eq 3 ]; then mv '$NT' '$NT.gone'; exit 1; fi"; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/unplug/cp"
+(PATH="$SANDBOX/unplug:$PATH" "$RUN" import "$I" --target "$NT" --apply) > "$OUT" 2>&1
+check "the drive with the tree is disconnected: stops at once" test "$?" -eq 6 -a "$(grep -c "FAILED" "$OUT")" -eq 0 -a -n "$(grep "no longer there" "$OUT")"
+check "and builds nothing in its place" test ! -e "$NT"
+mv "$NT.gone" "$NT"; expect_exit 5 "tree reconnected: finishes" "$RUN" import "$I" --target "$NT" --apply
+check "tree reconnected: nothing failed" grep -q "0 failed, 0 checksum mismatch" "$OUT"
+expect_exit 5 "source and first target still agree" "$RUN" import "$I" --target "$N" --apply
 check "with everything in place" grep -q "0 failed, 0 checksum mismatch" "$OUT"
 
 echo "Import: Git repositories and refusals"
@@ -663,6 +671,25 @@ done
 N="$SANDBOX/dangling"; mkdir "$N"; ln -s "$OUTSIDE/README.md" "$N/README.md"; "$RUN" --target "$N" --force > /dev/null 2>&1
 check "a README link that leads nowhere is not followed" test "$(ls "$OUTSIDE")" = "keep.md"
 
+echo "Import: leaving folders out, and logins"
+SK="$SANDBOX/skipdrive"; mkdir -p "$SK/500_AGENTS/old" "$SK/200_PROJECTS/240_WEB/node_modules/x" "$SK/200_PROJECTS/240_WEB/src/node_modules" "$SK/750_VAULT/03_NOTES" "$SK/odd [x]*"
+echo 1 > "$SK/500_AGENTS/old/a"; echo 2 > "$SK/200_PROJECTS/240_WEB/node_modules/x/b"; echo 3 > "$SK/200_PROJECTS/240_WEB/src/node_modules/c"; echo 4 > "$SK/200_PROJECTS/240_WEB/src/app.ts"
+echo 5 > "$SK/750_VAULT/03_NOTES/500_AGENTS.md"; echo 6 > "$SK/odd [x]*/d"; echo KEY=1 > "$SK/200_PROJECTS/240_WEB/.env"; echo KEY= > "$SK/200_PROJECTS/240_WEB/.env.example"
+echo m > "$SK/750_VAULT/03_NOTES/._lonely"
+N="$SANDBOX/skipmac"; "$RUN" --target "$N" > /dev/null 2>&1
+expect_exit 0 "plan warns of logins" "$RUN" import "$SK" --target "$N"
+check "names the file" grep -q "  200_PROJECTS/240_WEB/.env$" "$OUT"
+check "not the example" test -z "$(grep "env.example" "$OUT")"
+expect_exit 2 "a folder that is not there" "$RUN" import "$SK" --target "$N" --skip 200_PROJECTS/nope
+expect_exit 2 "a folder outside" "$RUN" import "$SK" --target "$N" --skip ../x
+expect_exit 0 "leave out three" "$RUN" import "$SK" --skip 500_AGENTS/ --skip node_modules --skip "odd [x]*" --target "$N" --apply
+check "the folder is not copied" test ! -e "$N/500_AGENTS/old"
+check "nor any with that name" test -z "$(find "$N" -name node_modules)"
+check "nor one with odd characters" test ! -e "$N/800_INBOX/FROM_SKIPDRIVE"
+check "the rest is" test -f "$N/200_PROJECTS/240_WEB/src/app.ts" -a -f "$N/700_KNOWLEDGE/720_NOTES/500_AGENTS.md" -a -f "$N/700_KNOWLEDGE/720_NOTES/._lonely"
+check "and the manifest says so" test "$(cat "$N"/000_SYSTEM/030_CHANGELOG/*_import_*.tsv | grep -c "^left out by --skip")" -eq 3
+expect_exit 0 "later without --skip" "$RUN" import "$SK" --target "$N" --apply; check "brings the rest" test -f "$N/500_AGENTS/old/a" -a -f "$N/200_PROJECTS/240_WEB/node_modules/x/b"
+
 echo "Import: killed at every stage"
 J="$SANDBOX/killdrive"; mkdir -p "$J/750_VAULT/03_NOTES/sub" "$J/750_VAULT/05_PLAYBOOKS" "$J/000_SYSTEM/04_SOPS" "$J/200_PROJECTS/220_KILL/empty"
 for f in 1 2 3 4 5 6; do echo "note $f" > "$J/750_VAULT/03_NOTES/sub/$f.md"; done
@@ -713,7 +740,8 @@ check "and is cleared away" test ! -L "$N/.bdos-lock" -a ! -e "$N/.bdos-lock.cle
 mkdir "$N/.bdos-lock"; expect_exit 1 "something else with that name is not touched" "$RUN" --target "$N"; rmdir "$N/.bdos-lock"
 names="$SANDBOX/names"; "$RUN" --target "$names" > /dev/null 2>&1
 ln -s 999999 "$names/.bdos-lock" # all of them find a dead lock first
-for p in A B C D E F; do ("$RUN" new-project "Race $p" --target "$names" > /dev/null 2>&1) & done; wait
+for p in A B C D E F; do ("$RUN" new-project "Race $p" --target "$names" > "$SANDBOX/race_$p.txt" 2>&1 || echo "exit $?" >> "$SANDBOX/race_$p.txt") & done; wait
+grep -h -E "ERROR|exit" "$SANDBOX"/race_?.txt
 check "simultaneous new projects are all created" test "$(find "$names/200_PROJECTS" -name '*_RACE_*' | wc -l)" -eq 6
 check "and never share a number" test -z "$(find "$names/200_PROJECTS" -mindepth 1 -maxdepth 1 -type d | sed 's|.*/||; s|_.*||' | sort | uniq -d)"
 
@@ -742,6 +770,9 @@ check "projects come from the copy" test -d "$N/200_PROJECTS/202_TWO"
 check "new projects are still recorded" grep -q "^203_THREE" "$N/000_SYSTEM/BDOS_PROJECTS.txt"
 
 echo "Look"
+LK="$SANDBOX/look here"; BDOS_PRETTY=1 "$Y/tool/bdos.sh" --target "$LK" --no-projects > "$OUT" 2>&1
+check "paths are shown short and whole" grep -q "[^/\"]AGENTS.md$" "$OUT"
+check "no stray quotes or slashes" test -z "$(grep -E 'created|wrote' "$OUT" | grep -E '"|//')"
 "$Y/tool/bdos.sh" status --target "$N" > "$OUT" 2>&1; check "plain text in a pipe" test -z "$(LC_ALL=C tr -d '\11\12\15\40-\176' < "$OUT")"
 BDOS_PRETTY=1 "$Y/tool/bdos.sh" status --target "$N" > "$OUT" 2>&1; check "colour in a terminal" grep -q "$(printf '\033')\[1m" "$OUT"
 BDOS_PRETTY=1 "$Y/tool/bdos.sh" status --target "$N" --plain > "$OUT" 2>&1; check "--plain switches it off" test -z "$(grep "$(printf '\033')" "$OUT")"
@@ -754,6 +785,229 @@ expect_exit 1 "source inside the target" "$RUN" import "$N/200_PROJECTS" --targe
 expect_exit 1 "target inside the source" "$RUN" import "$SANDBOX" --target "$N"
 expect_exit 1 "missing source" "$RUN" import "$SANDBOX/nope" --target "$N"
 expect_exit 2 "import without a source" "$RUN" import
+
+echo "Project templates"
+mkdir "$SANDBOX/ttool"; cp "$RUN" "$SANDBOX/ttool/"; TR="$SANDBOX/ttool/bdos.sh" # no project list, so numbers start at 201
+T="$SANDBOX/templates"; "$TR" --target "$T" --no-projects > /dev/null 2>&1; PZ="$T/200_PROJECTS"
+for k in basic software content business; do
+  expect_exit 0 "new project: $k" "$TR" new-project "T $k" --template "$k" --target "$T" --no-projects
+done
+check "basic is small" test "$(ls -A "$PZ/201_T_BASIC" | wc -l)" -eq 2
+for f in PROJECT.md TASKS.md DECISIONS.md HANDOVER.md AGENTS.md CLAUDE.md; do check "software has $f" test -s "$PZ/202_T_SOFTWARE/$f"; done
+check "name and date are filled in" test -z "$(grep -rl "{{" "$PZ")" -a -n "$(grep "202_T_SOFTWARE" "$PZ/202_T_SOFTWARE/PROJECT.md")"
+check "project rules point to the root rules" grep -q "BDOS root come first" "$PZ/202_T_SOFTWARE/AGENTS.md"
+check "CLAUDE.md loads them" grep -qx "@AGENTS.md" "$PZ/202_T_SOFTWARE/CLAUDE.md"
+check "content has its steps in order" test "$(find "$PZ/203_T_CONTENT" -mindepth 1 -type d | wc -l)" -eq 4
+"$TR" new-project Bare --target "$T" --no-projects > /dev/null 2>&1; check "without a template a project stays bare" test -z "$(ls -A "$PZ/205_BARE")"
+expect_exit 2 "an unknown template" "$TR" new-project Odd --template nope --target "$T" --no-projects
+check "creates nothing" test ! -e "$PZ/206_ODD"
+echo "my tasks" > "$PZ/205_BARE/TASKS.md"
+expect_exit 0 "add a template to an existing project" "$TR" template 205_BARE software --target "$T"
+check "your file is kept" test "$(cat "$PZ/205_BARE/TASKS.md")" = "my tasks"
+check "the rest is added" test -s "$PZ/205_BARE/HANDOVER.md"
+snapshot "$PZ" > "$SANDBOX/t1"; "$TR" new-project Dry --template software --dry-run --target "$T" --no-projects > /dev/null 2>&1; snapshot "$PZ" > "$SANDBOX/t2"
+check "dry run creates nothing" cmp -s "$SANDBOX/t1" "$SANDBOX/t2"
+own="$T/400_ASSETS/440_TEMPLATES/PROJECT_PODCAST"; mkdir -p "$own/Episodes"; echo "Show: {{PROJECT}}" > "$own/show.md"; printf 'x{{PROJECT}}' > "$own/logo.bin"
+expect_exit 0 "a template of your own" "$TR" new-project "Talk" --template podcast --target "$T" --no-projects
+check "is copied and filled in" test "$(cat "$PZ/206_TALK/show.md")" = "Show: 206_TALK" -a -d "$PZ/206_TALK/Episodes"
+check "other files are not altered" cmp -s "$own/logo.bin" "$PZ/206_TALK/logo.bin"
+ln -s "$OUTSIDE" "$PZ/207_LINK"; expect_exit 1 "a linked project is refused" "$TR" template 207_LINK software --target "$T"
+check "nothing arrived outside" test "$(ls "$OUTSIDE")" = "keep.md"
+expect_exit 2 "template without a name" "$TR" template 205_BARE
+
+echo "Setup"
+M="$SANDBOX/mac"; mkdir "$M"; E="$SANDBOX/setuptree"; "$RUN" --target "$E" > /dev/null 2>&1
+fake() { { echo '#!/bin/bash'; echo "$2"; } > "$M/$1"; chmod +x "$M/$1"; }
+fake uname 'echo Darwin'; fake sw_vers 'echo 26.2'; fake fdesetup 'echo "FileVault is On."'; fake tmutil 'echo "Name : Backup"'; fake xcode-select 'echo /tools'
+fake brew "echo \"\$*\" >> '$M/calls'; if [ \"\$2\" = check ]; then [ -f '$M/done' ]; exit; fi; touch '$M/done'"
+fake df 'echo x; echo "/dev/x 1 1 104857600 1% /"'
+printf 'cask "firefox"\nbrew "ripgrep"\n' > "$M/Brewfile"
+# shellcheck disable=SC2120
+mac() { PATH="$M:$PATH" "$RUN" setup --target "$E" --brewfile "$M/Brewfile" "$@"; }
+snapshot "$E" > "$SANDBOX/e1"; expect_exit 0 "check only" mac
+check "finds the apps to install" grep -q "todo  Apps .*not all 2" "$OUT"
+check "installs nothing without --apply" test ! -e "$M/done"
+snapshot "$E" > "$SANDBOX/e2"; check "and changes nothing" cmp -s "$SANDBOX/e1" "$SANDBOX/e2"
+expect_exit 0 "with --apply" mac --apply; check "installs from the Brewfile" test -e "$M/done"
+expect_exit 0 "a second time" mac --apply; check "finds nothing to do" grep -q "This Mac is ready" "$OUT"
+check "installed only once" test "$(grep -c "^bundle --file" "$M/calls")" -eq 1
+fake fdesetup 'echo "FileVault is Off."'; fake tmutil 'echo "tmutil: No destinations configured."'; fake xcode-select 'exit 2'
+mac > "$OUT" 2>&1; check "points out what is missing" test "$(grep -c "^  todo" "$OUT")" -eq 3
+expect_exit 1 "a Brewfile that is not there" "$RUN" setup --target "$E" --brewfile "$M/none"
+fake fdesetup 'echo "FileVault is On."'; rm -f "$M/calls" "$M/done"
+brewline() { printf 'brew "git"\n%s\n' "$1" > "$M/Brewfile"; rm -f "$M/calls"; mac > "$OUT" 2>&1; }
+for l in 'system "touch /tmp/x"' 'brew "a#{`id`}"' 'brew "x"; system("id")' '`id`' 'brew "x", postinstall: "rm -rf ~"' 'puts 1' 'brew ENV["X"]' 'brew "x" if system "id"' 'cask_args appdir: `id`' 'eval "1"'; do
+  brewline "$l"; check "Brewfile with code is not run: $l" test ! -e "$M/calls" -a -n "$(grep "line 2: " "$OUT")"
+done
+for l in '# comment `id`' 'cask "firefox", args: { appdir: "/Applications" }' 'brew "mysql", restart_service: :changed, link: true, args: ["with-x", "y"]' 'mas "Magnet: a & b (c)", id: 441258766' 'vscode "a.b-c"' 'tap "x/y", "https://example.com/y.git"' 'cask_args appdir: "~/Applications", require_sha: true' "brew 'ripgrep' # fast"; do
+  brewline "$l"; check "plain entry accepted: $l" test -e "$M/calls"
+done
+expect_exit 0 "before BDOS is installed" "$RUN" setup --target "$SANDBOX/notyet"
+check "creates nothing" test ! -e "$SANDBOX/notyet"
+
+echo "Inbox suggestions"
+Q="$SANDBOX/inboxtree"; "$TR" --target "$Q" > /dev/null 2>&1; "$TR" new-project "Garden Plan" --target "$Q" --no-projects > /dev/null 2>&1; IN="$Q/800_INBOX"
+echo r > "$IN/2025-03-01_Rechnung_Telekom.pdf"; echo p > "$IN/Gehaltsabrechnung 20241130.pdf"; echo s > "$IN/Steuererklärung.pdf"; touch -t 202302010000 "$IN/Steuererklärung.pdf"
+echo g > "$IN/garden-plan sketch.png"; echo f > "$IN/Nice.otf"; echo u > "$IN/scan0001.pdf"; echo l > "$IN/letter.pdf"; echo m > "$IN/mixed.pdf"
+echo t > "$IN/Rechnung garden plan 2026.pdf"; mkdir "$IN/FROM_DRIVE" "$IN/Bordkarten"; ln -s "$OUTSIDE" "$IN/Rechnung_link"; echo b > "$IN/Bordkarte.pdf"; touch "$IN/.DS_Store"
+mkdir "$SANDBOX/spot"; { echo '#!/bin/bash'; echo "case \"\$3\" in *krankenkasse*) echo '$IN/letter.pdf'; echo '$IN/mixed.pdf' ;; *mietvertrag*) echo '$IN/mixed.pdf' ;; esac"; } > "$SANDBOX/spot/mdfind"; chmod +x "$SANDBOX/spot/mdfind"
+inbox() { PATH="$SANDBOX/spot:$PATH" "$TR" inbox --target "$Q" "$@"; }
+echo n > "$IN/new scan.pdf"; echo n > "$IN/photo.jpg"
+{ echo '#!/bin/bash'; echo "echo '    kMDItemKind = x;'; case \"\$3\" in *'new scan.pdf') echo '    kMDItemTextContent = \"Ihr\\nMietvertrag vom Montag\";' ;; *photo.jpg) echo '    kMDItemTextContent = \"Reisepass\";' ;; esac"; } > "$SANDBOX/spot/mdimport"; chmod +x "$SANDBOX/spot/mdimport"
+snapshot "$Q" > "$SANDBOX/q1"; expect_exit 0 "suggest" inbox --plain; snapshot "$Q" > "$SANDBOX/q2"
+check "suggesting moves nothing" cmp -s "$SANDBOX/q1" "$SANDBOX/q2"
+says() { check "$1" grep -qF -- "$2" "$OUT"; }
+says "invoice, year from the name" "2025-03-01_Rechnung_Telekom.pdf  ->  600_FINANCE/620_INVOICES/2025"
+says "payslip, year from a compact date" "Gehaltsabrechnung 20241130.pdf  ->  600_FINANCE/640_STATEMENTS/2024"
+says "umlaut, year from the file" "Steuererklärung.pdf  ->  600_FINANCE/650_TAX/2023"
+says "project by name" "garden-plan sketch.png  ->  200_PROJECTS/201_GARDEN_PLAN"
+says "money before project" "Rechnung garden plan 2026.pdf  ->  600_FINANCE/620_INVOICES/2026"
+says "a font" "Nice.otf  ->  400_ASSETS/430_FONTS"
+says "by its text" "letter.pdf  ->  300_PERSONAL/320_HEALTH  (text: krankenkasse)"
+says "a new file Spotlight has not indexed is read directly" "new scan.pdf  ->  300_PERSONAL/330_HOME  (text: mietvertrag)"
+says "pictures are not read" "photo.jpg  ->  ?"
+says "text that fits two places is unsure" "mixed.pdf  ->  ?"
+says "unknown is unsure" "scan0001.pdf  ->  ?"
+says "an import folder is left to you" "FROM_DRIVE  ->  ?"
+says "a link is left to you" "Rechnung_link  ->  ?"
+rm "$IN/new scan.pdf" "$IN/photo.jpg"; echo z > "$IN/scan0001.pdf"
+# Asked in this order: 2025.., Bordkarte.pdf, Bordkarten, FROM_DRIVE, Gehalts.., Nice.otf, then stop
+printf 'y\n\n\n\n800_INBOX\n../x\n600_FINANCE/650_TAX/\nq\n' > "$SANDBOX/answers"
+inbox --apply < "$SANDBOX/answers" > "$OUT" 2>&1; check "answering" test "$?" -eq 0
+check "yes moves it" test "$(cat "$Q/600_FINANCE/620_INVOICES/2025/2025-03-01_Rechnung_Telekom.pdf" 2>/dev/null)" = "r" -a ! -e "$IN/2025-03-01_Rechnung_Telekom.pdf"
+check "Enter leaves it" test -f "$IN/Bordkarte.pdf"
+check "after two wrong folders, the typed one is used" test "$(find "$Q/600_FINANCE/650_TAX" -maxdepth 1 -type f | wc -l)" -eq 1
+check "q stops" test -f "$IN/scan0001.pdf" -a -f "$IN/letter.pdf"
+check "saying yes to everything ends, and moves only suggestions" test "$(yes y | PATH="$SANDBOX/spot:$PATH" "$TR" inbox --apply --target "$Q" 2>&1 | grep -c "Left in the inbox")" -ge 1 -a -f "$IN/scan0001.pdf"
+check "moves are logged" grep -rq "Moved: 800_INBOX/2025-03-01_Rechnung" "$Q/000_SYSTEM/030_CHANGELOG"
+inbox --apply < /dev/null > "$OUT" 2>&1; check "without answers nothing moves" test "$?" -eq 0 -a -n "$(grep "0 moved" "$OUT")"
+rm -rf "${IN:?}"/*; echo new > "$IN/Rechnung 2025.pdf"; echo old > "$Q/600_FINANCE/620_INVOICES/2025/Rechnung 2025.pdf"
+echo y | inbox --apply > "$OUT" 2>&1; check "never replaces a file" test "$(cat "$Q/600_FINANCE/620_INVOICES/2025/Rechnung 2025.pdf")" = "old" -a -f "$IN/Rechnung 2025.pdf"
+rm "$IN/Rechnung 2025.pdf"; echo x > "$IN/Telekom brief.pdf"; echo x > "$IN/evil.pdf"; echo x > "$IN/Quittung 2025.pdf"
+printf '# mine\nTelekom, vodafone | 300_PERSONAL/330_HOME\nevil|../../outside\nevil|/etc\nquittung|900_ARCHIVE\n' > "$Q/000_SYSTEM/010_RULES/INBOX_RULES.txt"
+expect_exit 0 "with rules of your own" inbox --plain
+says "your rule works" "Telekom brief.pdf  ->  300_PERSONAL/330_HOME"
+says "a rule that leads outside is ignored" "evil.pdf  ->  ?"
+says "yours come before the built-in ones" "Quittung 2025.pdf  ->  900_ARCHIVE"
+rm -rf "$Q/300_PERSONAL/330_HOME"; ln -s "$OUTSIDE" "$Q/300_PERSONAL/330_HOME"; printf '\n\ny\n' | inbox --apply > "$OUT" 2>&1
+check "a linked destination is refused" test -f "$IN/Telekom brief.pdf" -a "$(ls "$OUTSIDE")" = "keep.md"
+rm -rf "${IN:?}"/*; expect_exit 0 "an empty inbox" inbox --plain; says "says so" "inbox is empty"
+
+echo "Status overview"
+V2="$SANDBOX/overview"; "$TR" --target "$V2" > /dev/null 2>&1; "$TR" new-project Shop --template software --target "$V2" --no-projects > /dev/null 2>&1; "$TR" new-project Plain --target "$V2" --no-projects > /dev/null 2>&1
+printf '## Now\n- [ ] one\n- [x] done\n  - [ ] two\n- [ ]\n' > "$V2/200_PROJECTS/201_SHOP/TASKS.md"
+mkdir "$SANDBOX/tm" "$SANDBOX/FSM-TEST"; tm() { { echo '#!/bin/bash'; echo "$1"; } > "$SANDBOX/tm/tmutil"; chmod +x "$SANDBOX/tm/tmutil"; }
+over() { PATH="$SANDBOX/tm:$PATH" BDOS_DRIVE="$SANDBOX/FSM-TEST" "$TR" status --target "$V2" --plain; }
+tm "echo /Volumes/.timemachine/x/$(date +%Y-%m-%d)-101500.backup/$(date +%Y-%m-%d)-101500.backup"
+snapshot "$V2" > "$SANDBOX/v1"; expect_exit 0 "overview" over; snapshot "$V2" > "$SANDBOX/v2"; check "changes nothing" cmp -s "$SANDBOX/v1" "$SANDBOX/v2"
+says "backup of today" "Backup     last one on $(date +%Y-%m-%d)"
+says "drive" "FSM-TEST is connected"
+says "agent rules" "Rules      up to date"
+says "open tasks and handover" "2 open task(s), handover $(date +%Y-%m-%d)"
+check "a bare project is not listed" test -z "$(grep "202_PLAIN" "$OUT")"
+tm 'echo /x/2020-02-28-101500.backup'; expect_exit 0 "an old backup" over; says "is pointed out" "days ago. Run: tmutil startbackup"
+tm 'if [ "$1" = destinationinfo ]; then echo "Name : B"; else exit 1; fi'; expect_exit 0 "macOS does not tell" over; says "said honestly" "not readable from here"
+rm "$V2/AGENTS.md"; expect_exit 0 "rules missing" over; says "with the command that fixes it" "Run: ./bdos.sh update-docs"
+
+echo "Drive comparison"
+H="$SANDBOX/cmpmac"; O2="$SANDBOX/CMP-DRIVE"; "$TR" --target "$H" > /dev/null 2>&1
+mkdir -p "$O2/750_VAULT/03_NOTES" "$O2/200_PROJECTS/230_REPO/.git" "$O2/600_FINANCE/03_INVOICES"
+echo same > "$O2/750_VAULT/03_NOTES/same.md"; cp -p "$O2/750_VAULT/03_NOTES/same.md" "$H/700_KNOWLEDGE/720_NOTES/same.md"
+echo x > "$O2/200_PROJECTS/230_REPO/.git/x"
+drv() { "$TR" drive "$O2" --target "$H" --plain "$@"; }
+rm -f "$H/README.md" "$H/AGENTS.md" "$H/CLAUDE.md"
+expect_exit 0 "an old v1 drive that matches" drv; says "says so" "Both sides match"
+echo "only there" > "$O2/600_FINANCE/03_INVOICES/a.pdf"; echo "only here" > "$H/800_INBOX/b.txt"
+echo long > "$O2/750_VAULT/03_NOTES/d.md"; echo longer > "$H/700_KNOWLEDGE/720_NOTES/d.md"
+echo AAAA > "$O2/750_VAULT/03_NOTES/u.md"; echo BBBB > "$H/700_KNOWLEDGE/720_NOTES/u.md"; touch -t 202001010000 "$H/700_KNOWLEDGE/720_NOTES/u.md"
+echo CCCC > "$O2/750_VAULT/03_NOTES/v.md"; echo CCCC > "$H/700_KNOWLEDGE/720_NOTES/v.md"; touch -t 202001010000 "$H/700_KNOWLEDGE/720_NOTES/v.md"
+{ snapshot "$H"; snapshot "$O2"; } > "$SANDBOX/c1"; expect_exit 5 "differences" drv
+says "are counted" "1 the same, 1 only on the drive, 1 only here, 1 different, 2 to check."
+says "are named by their place here" "  600_FINANCE/620_INVOICES/a.pdf"
+expect_exit 5 "with --full" drv --full; says "contents decide" "2 the same, 1 only on the drive, 1 only here, 2 different, 0 to check."
+{ snapshot "$H"; snapshot "$O2"; } > "$SANDBOX/c2"; check "neither side is changed" cmp -s "$SANDBOX/c1" "$SANDBOX/c2"
+H2="$SANDBOX/CMP-COPY"; cp -Rp "$H" "$H2"; "$TR" update-docs --target "$H" > /dev/null 2>&1
+expect_exit 0 "a v2 copy that matches" "$TR" drive "$H2" --target "$H" --plain
+expect_exit 1 "no drive" "$TR" drive "$SANDBOX/nodrive" --target "$H"; says "asks whether it is connected" "Is the drive connected"
+
+echo "Duplicates"
+expect_exit 0 "none" "$TR" duplicates --target "$O2" --plain; says "says so" "No two files"
+U2="$SANDBOX/dup"; "$TR" --target "$U2" > /dev/null 2>&1; mkdir -p "$U2/800_INBOX/node_modules"
+printf '%02000d' 7 > "$U2/800_INBOX/big one.bin"; cp "$U2/800_INBOX/big one.bin" "$U2/700_KNOWLEDGE/Kopie ü.bin"; cp "$U2/800_INBOX/big one.bin" "$U2/800_INBOX/node_modules/c.bin"
+printf '%02000d' 8 > "$U2/800_INBOX/other.bin"; echo a > "$U2/800_INBOX/s1"; echo a > "$U2/800_INBOX/s2"; echo a > "$U2/800_INBOX/s3"; : > "$U2/800_INBOX/e1"; : > "$U2/800_INBOX/e2"
+snapshot "$U2" > "$SANDBOX/d1x"; expect_exit 0 "find them" "$TR" duplicates --target "$U2" --plain; snapshot "$U2" > "$SANDBOX/d2x"
+check "delete nothing" cmp -s "$SANDBOX/d1x" "$SANDBOX/d2x"
+says "two groups" "2 group(s) of equal files"
+says "umlauts and spaces" "  700_KNOWLEDGE/Kopie ü.bin"
+check "same size is not enough" test -z "$(grep "other.bin" "$OUT")"
+check "caches and empty files are left out" test -z "$(grep -E "node_modules|/e1" "$OUT")"
+check "largest first" test "$(grep -n "big one" "$OUT" | cut -d: -f1)" -lt "$(grep -n "INBOX/s1" "$OUT" | cut -d: -f1)"
+
+echo "Search"
+F="$SANDBOX/find"; "$TR" --target "$F" > /dev/null 2>&1; echo "The Boiler needs service" > "$F/700_KNOWLEDGE/720_NOTES/house.md"; echo x > "$F/300_PERSONAL/330_HOME/Boiler manual.pdf"; echo x > "$F/600_FINANCE/620_INVOICES/scan.pdf"; mkdir -p "$F/800_INBOX/.git"; echo boiler > "$F/800_INBOX/.git/boiler.md"
+mkdir "$SANDBOX/spot2"; { echo '#!/bin/bash'; echo "case \"\$3\" in kMDItemTextContent*service*) ;; kMDItemTextContent*) echo '$(cd "$F" && pwd -P)/600_FINANCE/620_INVOICES/scan.pdf'; echo '/elsewhere/secret.pdf' ;; esac"; } > "$SANDBOX/spot2/mdfind"; chmod +x "$SANDBOX/spot2/mdfind"
+look() { PATH="$SANDBOX/spot2:$PATH" "$TR" search "$@" --target "$F" --plain; }
+expect_exit 0 "search" look BOILER; says "by name" "  300_PERSONAL/330_HOME/Boiler manual.pdf"; says "in a note" "  700_KNOWLEDGE/720_NOTES/house.md"; says "in a PDF, through Spotlight" "  600_FINANCE/620_INVOICES/scan.pdf"
+says "each once" "1 by name, 2 by text."
+check "nothing from outside, nothing from .git" test -z "$(grep -E "secret|\.git" "$OUT")"
+expect_exit 0 "two words" look service boiler; says "both have to be there" "0 by name, 1 by text."
+expect_exit 0 "nothing there" look zebra; expect_exit 0 "odd characters" look '*"[\' ; says "are no problem" "Nothing found"; says "and the limit is named" "document(s) was NOT searched"
+mkdir "$SANDBOX/spotoff"; printf '#!/bin/bash\n' > "$SANDBOX/spotoff/mdfind"; printf '#!/bin/bash\necho "/x:"; echo "	Indexing disabled."\n' > "$SANDBOX/spotoff/mdutil"; chmod +x "$SANDBOX/spotoff"/*
+off() { PATH="$SANDBOX/spotoff:$PATH" "$TR" search "$@" --target "$F" --plain; }
+expect_exit 0 "Spotlight off" off zebra; says "nothing found is not claimed for documents" "2 PDF, Word and other document(s) was NOT searched: Spotlight is off"
+expect_exit 0 "names and notes without Spotlight" off boiler; says "are still found" "1 by name, 1 by text."
+printf '#!/bin/bash\necho "/x:"; echo "	Indexing enabled."\n' > "$SANDBOX/spotoff/mdutil"
+expect_exit 0 "new documents" off zebra; says "are pointed out" "2 document(s) arrived in the last 10 minutes"
+expect_exit 2 "search without a word" "$TR" search
+
+echo "Agent rules check"
+A2="$SANDBOX/agentcheck"; "$TR" --target "$A2" > /dev/null 2>&1; for x in Good Lonely Old Bare; do "$TR" new-project "$x" --target "$A2" --no-projects > /dev/null 2>&1; done
+"$TR" template 201_GOOD software --target "$A2" > /dev/null 2>&1; echo rules > "$A2/200_PROJECTS/202_LONELY/CLAUDE.md"; echo rules > "$A2/200_PROJECTS/203_OLD/AGENTS.md"; echo mine > "$A2/200_PROJECTS/203_OLD/CLAUDE.md"
+mkdir "$SANDBOX/bin2"; printf '#!/bin/bash\n' > "$SANDBOX/bin2/claude"; chmod +x "$SANDBOX/bin2/claude"
+ag() { PATH="$SANDBOX/bin2:$PATH" "$TR" agents --target "$A2" --plain; }
+expect_exit 0 "check" ag; says "a project in order" "201_GOOD       rules in place"; says "only a CLAUDE.md" "202_LONELY     has only a CLAUDE.md"; says "a CLAUDE.md that hides the rules" "203_OLD        its CLAUDE.md does not load"
+says "projects without rules" "1 project(s) without rules"; says "Claude Code without the ask list" "not told to ask before Bash(rm *), Bash(mv *), Bash(git push *)"
+mkdir -p "$HOME/.claude"; echo '{ "permissions": { "ask": ["Bash(rm *)", "Bash(mv *)", "Bash(git push *)"] } }' > "$HOME/.claude/settings.json"
+expect_exit 0 "with the ask list" ag; says "is seen" "settings.json names rm, mv and git push"; rm -r "$HOME/.claude"
+rm "$A2/CLAUDE.md"; expect_exit 0 "root rules missing" ag; says "with the fix" "CLAUDE.md      missing. Run: ./bdos.sh update-docs"
+
+if [ "$(uname)" = "Darwin" ] && hdiutil create -quiet -size 80m -fs APFS -volname BDOSAPFS "$SANDBOX/apfs.dmg" > /dev/null 2>&1; then
+  echo "A tree on an external APFS drive"
+  X2="$SANDBOX/apfs"; mkdir "$X2"; hdiutil attach -quiet -nobrowse -mountpoint "$X2" "$SANDBOX/apfs.dmg"
+  expect_exit 0 "install at the top of the drive" "$TR" --target "$X2"
+  expect_exit 0 "verify, strict" "$TR" verify --target "$X2" --strict
+  expect_exit 0 "new project with a template" "$TR" new-project Ext --template software --target "$X2" --no-projects
+  expect_exit 0 "import onto it" "$TR" import "$K" --target "$X2" --apply
+  echo r > "$X2/800_INBOX/Rechnung 2025.pdf"; yes y | "$TR" inbox --apply --target "$X2" > "$OUT" 2>&1
+  check "inbox moves on it" test -f "$X2/600_FINANCE/620_INVOICES/2025/Rechnung 2025.pdf"
+  expect_exit 0 "archive on it" "$TR" archive 200_PROJECTS/201_EXT --target "$X2"
+  hdiutil detach -quiet -force "$X2"
+  expect_exit 1 "disconnected: status does not pretend" "$TR" status --target "$X2/200_PROJECTS"
+  hdiutil attach -quiet -nobrowse -mountpoint "$X2" "$SANDBOX/apfs.dmg"
+  expect_exit 0 "connected again: all there" "$TR" verify --target "$X2"; says "nothing is missing" " 0 missing"
+  hdiutil detach -quiet -force "$X2" || true
+fi
+
+if [ -f "$HERE/make_package.sh" ] && command -v zip > /dev/null 2>&1 && command -v unzip > /dev/null 2>&1; then
+  echo "Installation package"
+  K2="$SANDBOX/pack"; mkdir "$K2"; (cd "$HERE" && tar cf - *.sh *.md *.example* docs) | (cd "$K2" && tar xf -)
+  mark="private$$mark"; for f in BDOS_PROJECTS.txt Brewfile notes.md; do echo "$mark" > "$K2/$f"; done
+  expect_exit 0 "build it" "$K2/make_package.sh"
+  mkdir "$SANDBOX/unpacked"; unzip -q "$K2"/dist/BDOS_v*.zip -d "$SANDBOX/unpacked"; PK="$(echo "$SANDBOX"/unpacked/BDOS_v*)"
+  check "nothing private in it" test -z "$(grep -rl "$mark" "$PK")"
+  sumtool="sha256sum"; if command -v shasum > /dev/null 2>&1; then sumtool="shasum -a 256"; fi
+  # shellcheck disable=SC2086
+  check "checksums match" bash -c "cd '$PK' && $sumtool -c SHA256SUMS"
+  echo x >> "$PK/README.md"
+  # shellcheck disable=SC2086
+  if (cd "$PK" && $sumtool -c SHA256SUMS > /dev/null 2>&1); then bad "damage is noticed"; else ok "damage is noticed"; fi
+  expect_exit 0 "installs from the package alone" "$PK/bdos.sh" --target "$SANDBOX/frompack"
+  one="$(cat "$K2"/dist/*.sha256)"; sleep 2; "$K2/make_package.sh" > /dev/null 2>&1
+  check "built twice, the package is the same" test "$one" = "$(cat "$K2"/dist/*.sha256)"
+  # shellcheck disable=SC2086
+  check "with a checksum of its own" bash -c "cd '$K2/dist' && $sumtool -c ./*.sha256"
+  check "starts with START_HERE" test -s "$PK/START_HERE.md"
+fi
 
 echo ""
 echo "Passed: $PASS   Failed: $FAIL"
