@@ -129,7 +129,7 @@ Add `--target /Volumes/FSM-BDOS` to work on a tree on an external APFS drive; it
 - The plan points out files that usually hold passwords or keys.
 - Interrupted? Run the same command again: finished files are recognised and skipped.
 - Links are copied as links and never followed. A Git repository that already exists here in a different state is left on the source and reported. Sockets, pipes and devices cannot be copied and are listed.
-- Files keep their dates, permissions, Finder tags and other macOS metadata. Folders the import creates keep their date, tags, Finder comment and "only for me" permission; folders that already exist keep their own. The tree you import into has to be on a drive with hard links, such as APFS; exFAT and FAT are refused, because there BDOS could not promise never to overwrite a file. Copying *from* them is fine.
+- Files keep their dates, permissions, Finder tags and other macOS metadata. Folders the import creates keep their date, tags, Finder comment and "only for me" permission; folders that already exist keep their own. Extra access lists (ACLs) are not copied: they name users of the old Mac. The tree you import into has to be on a drive with hard links, such as APFS; exFAT and FAT are refused, because there BDOS could not promise never to overwrite a file. Copying *from* them is fine.
 - If the drive is disconnected, the import stops at once. If there is too little space, it does not start.
 - Exit code 0 means everything matches, 5 means there is something to review, 6 means it is not complete.
 - Only one command can change a tree at a time. A second one waits a few seconds and then says so.

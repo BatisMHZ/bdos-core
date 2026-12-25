@@ -2560,6 +2560,7 @@ import_remove_staging() {
   case "$1" in "$TARGET"/.bdos-staging.*) ;; *) return 0 ;; esac
   if [ -L "$1" ] || [ -L "$1/f" ]; then return 0; fi
   if command -v chflags > /dev/null 2>&1; then chflags -R nouchg "$1/f" 2>/dev/null || true; fi
+  import_drop_access_lists "$1/f"
   rm -rf "$1/f"
   rm -f "$1/owner" "$1/linktest" "$1/.DS_Store"
   rmdir "$1" 2>/dev/null || true
@@ -2571,7 +2572,7 @@ import_give_name() { # import_give_name <staged file> <full destination>
   if link "$1" "$2" 2>/dev/null; then return 0; fi
   # A file locked in Finder cannot be linked: unlock, link, lock again. The
   # staged name goes first, because it is the same file and would be stuck.
-  if command -v chflags > /dev/null 2>&1 && chflags nouchg "$1" 2>/dev/null && link "$1" "$2" 2>/dev/null; then
+  if command -v chflags > /dev/null 2>&1 && chflags nouchg "$1" 2>/dev/null && import_drop_access_lists "$1" && link "$1" "$2" 2>/dev/null; then
     rm -f "$1"
     chflags uchg "$2"
     return 0
@@ -2668,6 +2669,7 @@ import_copy_batch() {
       exit 6
     fi
   done < "$IMPORT_TMP/batch"
+  import_drop_access_lists "$IMPORT_STAGE/f"
   cut -f 2 "$IMPORT_TMP/staged" > "$IMPORT_TMP/h.src.list"
   cut -f 1 "$IMPORT_TMP/staged" > "$IMPORT_TMP/h.copy.list"
   import_hashes "$IMPORT_SOURCE" "$IMPORT_TMP/h.src.list" > "$IMPORT_TMP/h.src"
@@ -2690,10 +2692,18 @@ import_copy_batch() {
   : > "$IMPORT_TMP/batch"
 }
 
+# macOS can attach a list of extra rules to a file, such as "everyone deny
+# delete". They name the users of the old Mac, and with that one the working copy
+# could not be cleared away. Copies get the normal permissions, without the list.
+import_drop_access_lists() { # import_drop_access_lists <file or folder>
+  if [ "$(uname)" = "Darwin" ]; then /bin/chmod -R -N "$1" 2>/dev/null || true; fi
+}
+
 import_remove_staged() {
   if command -v chflags > /dev/null 2>&1; then
     chflags -R nouchg "$IMPORT_STAGE/f" 2>/dev/null || true
   fi
+  import_drop_access_lists "$IMPORT_STAGE/f"
   rm -rf "$IMPORT_STAGE/f"
   mkdir "$IMPORT_STAGE/f"
 }

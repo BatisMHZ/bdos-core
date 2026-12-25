@@ -47,6 +47,7 @@ one_pair() { # one_pair <format of the old disk> <format of the new disk>
   echo c1 > "$S/A/Liste.pdf"; echo c2 > "$S/A/liste.pdf"   # one file where case does not count
   echo n1 > "$S/A/$(printf 'Gr\303\266\303\237e.pdf')"; echo n2 > "$S/B/$(printf 'Gro\314\210\303\237e.pdf')"
   perl -e 'for (1..4000) { open F, ">", "$ARGV[0]/f$_.txt"; print F "number $_\n" }' "$S/Many"
+  echo locked > "$S/B/locked.pdf"; chmod +a "everyone deny delete" "$S/B/locked.pdf"; chflags uchg "$S/B/locked.pdf"
   listing > "$BOX/before"
 
   # The new disk is pulled out in the middle.
@@ -74,7 +75,9 @@ one_pair() { # one_pair <format of the old disk> <format of the new disk>
   check "resource fork" test "$(xattr -px com.apple.ResourceFork "$F" | tr -d ' \n')" = 00010203
   check "date, creation date and permissions" test "$(stat -f '%m %B %Lp' "$F")" = "$(stat -f '%m %B %Lp' "$S/Papers/Rechnung Müller 01.03.2025.pdf")"
   # shellcheck disable=SC2010
-  check "access list" test -n "$(ls -le "$F" | grep 'deny delete')"
+  check "no access list of the old Mac" test -z "$(ls -le "$F" | grep 'deny delete')"
+  F="$T/800_INBOX/SORT/DOCUMENTS/locked.pdf"
+  check "a locked file is still locked" test "$(stat -f %Sf "$F")" = uchg
   collect --apply; check "a third time: nothing to copy" grep -q " 0 to copy" "$BOX/out"
   listing > "$BOX/after"; check "the old disk is unchanged" cmp "$BOX/before" "$BOX/after"
   "$HERE/bdos.sh" verify --target "$T" > "$BOX/out" 2>&1; check "verify" test "$?" -eq 0
