@@ -751,6 +751,9 @@ check "projects come from the copy" test -d "$N/200_PROJECTS/202_TWO"
 check "new projects are still recorded" grep -q "^203_THREE" "$N/000_SYSTEM/BDOS_PROJECTS.txt"
 
 echo "Look"
+LK="$SANDBOX/look here"; BDOS_PRETTY=1 "$Y/tool/bdos.sh" --target "$LK" --no-projects > "$OUT" 2>&1
+check "paths are shown short and whole" grep -q "[^/\"]AGENTS.md$" "$OUT"
+check "no stray quotes or slashes" test -z "$(grep -E 'created|wrote' "$OUT" | grep -E '"|//')"
 "$Y/tool/bdos.sh" status --target "$N" > "$OUT" 2>&1; check "plain text in a pipe" test -z "$(LC_ALL=C tr -d '\11\12\15\40-\176' < "$OUT")"
 BDOS_PRETTY=1 "$Y/tool/bdos.sh" status --target "$N" > "$OUT" 2>&1; check "colour in a terminal" grep -q "$(printf '\033')\[1m" "$OUT"
 BDOS_PRETTY=1 "$Y/tool/bdos.sh" status --target "$N" --plain > "$OUT" 2>&1; check "--plain switches it off" test -z "$(grep "$(printf '\033')" "$OUT")"

@@ -177,10 +177,20 @@ ESC="$(printf '\033')"
 RST="${ESC}[0m"; BOLD="${ESC}[1m"; DIM="${ESC}[2m"
 RED="${ESC}[31m"; GREEN="${ESC}[32m"; YELLOW="${ESC}[33m"; BLUE="${ESC}[34m"
 
+# Paths inside the tree without the root, others in the home folder with ~.
+# Done piece by piece: Bash 3.2 misreads a quoted slash in ${x//"a/b"/}.
+shorten() {
+  local rest="$1" out="" tree="$TARGET/" home=" $HOME/"
+  while case "$rest" in *"$tree"*) true ;; *) false ;; esac; do out="$out${rest%%"$tree"*}"; rest="${rest#*"$tree"}"; done
+  rest="$out$rest"; out=""
+  while case "$rest" in *"$home"*) true ;; *) false ;; esac; do out="$out${rest%%"$home"*} ~/"; rest="${rest#*"$home"}"; done
+  printf '%s' "$out$rest"
+}
+
 paint() { # sets PAINTED to the decorated form of one plain line
   local line="$1" word rest
   if [ -n "${TARGET:-}" ] && [ "$TARGET" != "/" ]; then
-    case "$line" in "Target: "*|"From: "*|*"./$SCRIPT_NAME "*) ;; *) line="${line//"$TARGET/"/}"; line="${line//" $HOME/"/ ~/}" ;; esac
+    case "$line" in "Target: "*|"From: "*|*"./$SCRIPT_NAME "*) ;; *) line="$(shorten "$line")" ;; esac
   fi
   case "$line" in
     "BDOS v"*" - "*) PAINTED="${BOLD}${BLUE}BDOS${RST} ${DIM}${BDOS_VERSION}${RST}  ${BOLD}${line#* - }${RST}" ;;
