@@ -1075,7 +1075,7 @@ expect_exit 0 "only its date changes: no false alarm" wlef
 # The next five: same length, and for the first one also the same dates.
 fresh; echo "12345" > "$CT/300_PERSONAL/330_HOME/mine.pdf"; touch -t 202001010000 "$CT/300_PERSONAL/330_HOME/mine.pdf"
 wrap cp "echo 88888 > '$CT/300_PERSONAL/330_HOME/mine.pdf'; touch -t 202001010000 '$CT/300_PERSONAL/330_HOME/mine.pdf'; exec $real \"\$@\""
-printf '#!/bin/bash\n%s "$@" | sed -E "s#^([0-9]+.[0-9]+)/[0-9]+/#\\\\1/1/#"\n' "$(command -v stat)" > "$SANDBOX/wrap/stat"; chmod +x "$SANDBOX/wrap/stat"
+printf '#!/bin/bash\nset -o pipefail; %s "$@" | sed -E "s#^([0-9]+.[0-9]+)/[0-9]+/#\\\\1/1/#"\n' "$(command -v stat)" > "$SANDBOX/wrap/stat"; chmod +x "$SANDBOX/wrap/stat"
 expect_exit 6 "already here, changed without any trace in size and dates" wlef; says "is named" "a/Rechnung A.pdf: counted as already here, but 300_PERSONAL/330_HOME/mine.pdf has changed"
 check "the manifest does not call it safe" test "$(manifest | grep -c "^NOT DONE.*a/Rechnung A.pdf")" -eq 1 -a "$(manifest | grep -c "^already here")" -eq 0
 real="$(command -v link)"
