@@ -7,10 +7,12 @@
 Unzip the package in your home folder and leave it there. Open **Terminal**, type `cd ` with a space, drag the unzipped folder into the window and press Enter. Then:
 
 ```bash
-shasum -a 256 -c SHA256SUMS                          # every line has to end in OK
-./bdos.sh                                            # builds ~/BDOS
-echo "alias bdos=\"$PWD/bdos.sh\"" >> ~/.zshrc       # from now on, just type: bdos
+shasum -a 256 -c SHA256SUMS
+./bdos.sh
+echo "alias bdos=\"$PWD/bdos.sh\"" >> ~/.zshrc
 ```
+
+The first line checks the package: every line has to end in OK. The second builds `~/BDOS`. The third makes the short command `bdos`.
 
 Close Terminal and open it again. Try `bdos status`.
 
@@ -18,10 +20,10 @@ Close Terminal and open it again. Try `bdos status`.
 
 ## 2. Bring your files over
 
-```bash
-bdos import /Volumes/FSM-BDOS            # shows the plan, copies nothing
-bdos import /Volumes/FSM-BDOS --apply    # copies, and checks every file
-```
+| Type | What happens |
+|---|---|
+| `bdos import /Volumes/FSM-BDOS` | shows the plan, copies nothing |
+| `bdos import /Volumes/FSM-BDOS --apply` | copies, and checks every file |
 
 Your drive is only read, never changed. **Read the plan before you add `--apply`.** Stopped halfway? Run the same line again.
 
@@ -38,11 +40,11 @@ Your drive is only read, never changed. **Read the plan before you add `--apply`
 
 ## 4. Once a month
 
-```bash
-bdos drive         # what is missing on the drive, or different?
-bdos duplicates    # the same file twice?
-bdos agents        # do my AI tools get the rules?
-```
+| Type | It answers |
+|---|---|
+| `bdos drive` | What is missing on the drive, or different? |
+| `bdos duplicates` | Is the same file there twice? |
+| `bdos agents` | Do my AI tools get the rules? |
 
 ## 5. With Claude, Codex or Cursor
 

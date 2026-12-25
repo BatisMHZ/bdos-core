@@ -2810,6 +2810,7 @@ run_import() {
   log "Target: $TARGET"
   log ""
 
+  log "Looking through the files. With many of them this takes a few minutes."
   import_build_map
   import_check_repos
   # ._name files only carry macOS metadata of "name"; cp takes that along.
@@ -2838,6 +2839,7 @@ run_import() {
   special="$(count_lines < "$IMPORT_TMP/special")"
   bad_names="$(grep -c '^\./' "$IMPORT_TMP/names" || true)"
   unreadable="$(count_lines < "$IMPORT_TMP/unreadable")"
+  log ""
 
   if [ "$LIST_FILES" -eq 1 ]; then
     awk -F'\t' '{ print "  " $1 "  ->  " $2 }' "$IMPORT_TMP/files" "$IMPORT_TMP/links" | log_lines
