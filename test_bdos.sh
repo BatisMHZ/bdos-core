@@ -1072,6 +1072,44 @@ wrap cp "echo 88888 > '$CT/300_PERSONAL/330_HOME/mine.pdf'; exec $real \"\$@\""
 sleep 1; expect_exit 6 "a file that was already here changes" wlef; says "is named" "a/Rechnung A.pdf: counted as already here, but"
 fresh; echo "12345" > "$CT/300_PERSONAL/330_HOME/mine.pdf"; sleep 1; wrap cp "touch '$CT/300_PERSONAL/330_HOME/mine.pdf'; exec $real \"\$@\""
 expect_exit 0 "only its date changes: no false alarm" wlef
+# The next five: same length, and for the first one also the same dates.
+fresh; echo "12345" > "$CT/300_PERSONAL/330_HOME/mine.pdf"; touch -t 202001010000 "$CT/300_PERSONAL/330_HOME/mine.pdf"
+wrap cp "echo 88888 > '$CT/300_PERSONAL/330_HOME/mine.pdf'; touch -t 202001010000 '$CT/300_PERSONAL/330_HOME/mine.pdf'; exec $real \"\$@\""
+printf '#!/bin/bash\n%s "$@" | sed -E "s#^([0-9]+.[0-9]+)/[0-9]+/#\\\\1/1/#"\n' "$(command -v stat)" > "$SANDBOX/wrap/stat"; chmod +x "$SANDBOX/wrap/stat"
+expect_exit 6 "already here, changed without any trace in size and dates" wlef; says "is named" "a/Rechnung A.pdf: counted as already here, but 300_PERSONAL/330_HOME/mine.pdf has changed"
+check "the manifest does not call it safe" test "$(manifest | grep -c "^NOT DONE.*a/Rechnung A.pdf")" -eq 1 -a "$(manifest | grep -c "^already here")" -eq 0
+real="$(command -v link)"
+after() { wrap link "$real \"\$@\" || exit 1; case \"\$2\" in *$1) $2 ;; esac"; } # after <copy> <command>
+fresh; after Rechnung-A.pdf "echo 54321 > '$L/a/Rechnung A.pdf'"
+expect_exit 6 "original changes after its copy was checked" wlef; says "is named" "SOURCE CHANGED  a/Rechnung A.pdf"
+check "and in the manifest" test "$(manifest | grep -c "^SOURCE CHANGED.*a/Rechnung A.pdf")" -eq 1 -a "$(manifest | grep -c "^copied.*a/Rechnung A.pdf")" -eq 0
+rm -rf "$SANDBOX/wrap"; expect_exit 0 "again" lef --apply; check "both versions are there" test "$(grep -rlx -e 12345 -e 54321 "$CT/600_FINANCE" | wc -l)" -eq 2
+fresh; after Rechnung-A.pdf "rm -f '$L/a/Rechnung A.pdf'"
+expect_exit 6 "original vanishes after its copy was checked" wlef; says "is named" "SOURCE GONE  a/Rechnung A.pdf"
+fresh; echo "12345" > "$CT/300_PERSONAL/330_HOME/mine.pdf"; after Rechnung-B.pdf "echo 54321 > '$L/a/Rechnung A.pdf'"
+expect_exit 6 "original of a file already here changes" wlef; says "is named" "a/Rechnung A.pdf: the original has changed"
+check "the manifest does not call it safe" test "$(manifest | grep -c "^NOT DONE.*a/Rechnung A.pdf")" -eq 1 -a "$(manifest | grep -c "^already here")" -eq 0
+fresh; cp "$L/a/Rechnung A.pdf" "$L/b/Rechnung A copy.pdf"; after Rechnung-A.pdf "echo 54321 > '$L/b/Rechnung A copy.pdf'"
+expect_exit 6 "a duplicate changes" wlef; says "is named" "b/Rechnung A copy.pdf: the original has changed"
+check "the manifest does not call it safe" test "$(manifest | grep -c "^NOT DONE.*b/Rechnung A copy.pdf")" -eq 1 -a "$(manifest | grep -c "^copy of")" -eq 0
+IL="$SANDBOX/impl"; rm -rf "$IL" "$CT"; mkdir -p "$IL/800_INBOX"; "$TR" --target "$CT" > /dev/null 2>&1; echo 12345 > "$IL/800_INBOX/same.pdf"; echo 12345 > "$CT/800_INBOX/same.pdf"; echo new > "$IL/800_INBOX/new.pdf"
+wimp() { (PATH="$SANDBOX/wrap:$PATH" "$TR" import "$IL" --target "$CT" --plain --apply); }
+after new.pdf "echo 54321 > '$IL/800_INBOX/same.pdf'"
+expect_exit 6 "import: original of an identical file changes" wimp; says "is named" "SOURCE CHANGED  800_INBOX/same.pdf"
+echo 12345 > "$IL/800_INBOX/same.pdf"; rm -f "$CT/800_INBOX/new.pdf"; after new.pdf "echo wen > '$IL/800_INBOX/new.pdf'"
+expect_exit 6 "import: original of a copy changes" wimp; says "is named" "SOURCE CHANGED  800_INBOX/new.pdf"
+echo 99999 > "$IL/800_INBOX/same.pdf"; echo new > "$IL/800_INBOX/new.pdf"; rm -f "$CT/800_INBOX/new.pdf"; after same.pdf "echo 11111 > '$IL/800_INBOX/same.pdf'"
+expect_exit 6 "import: original of a file to review changes" wimp; says "is named" "SOURCE CHANGED  800_INBOX/same.pdf"
+rm -rf "$SANDBOX/wrap"
+
+fresh; mkdir -p "$L/.hid/deep" "$L/proj" "$L/node_modules"; echo '{}' > "$L/proj/package.json"
+for i in .hid/deep proj node_modules; do echo x > "$L/$i/$(printf 'invoice\ndraft.pdf')"; done; echo y > "$L/.hid/plain"; echo z > "$L/.hid/$(printf 'tab\there')"
+expect_exit 0 "unsafe names inside folders that are left anyway" lef --apply
+says "counted with the hidden folder" "  .hid  (3 files)"; says "and with the project" "  proj  (2 files)"
+for i in .hid/deep/invoice?draft.pdf .hid/tab?here proj/invoice?draft.pdf node_modules/invoice?draft.pdf; do check "in the manifest: $i" test "$(manifest | awk -F'\t' -v p="$i" '$3 == p' | wc -l)" -eq 1; done
+echo x > "$L/a/$(printf 'open\nname.pdf')"; expect_exit 6 "in an ordinary folder: not complete" lef --apply; says "named on one line" "  ./a/open?name.pdf"
+check "every manifest line is whole" test "$(manifest | awk -F'\t' 'NF < 4' | wc -l)" -eq 0
+
 fresh; echo x > "$L/a/gone.pdf"; real="$(command -v xargs)"; wrap xargs "rm -f '$L/a/gone.pdf'; exec $real \"\$@\""
 expect_exit 6 "a file that vanishes during the search" wlef; says "is named" "a/gone.pdf: could not be examined"
 if [ "$(id -u)" -ne 0 ]; then

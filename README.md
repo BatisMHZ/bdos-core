@@ -153,7 +153,7 @@ That shows a plan; `--apply` copies. The drive is only read.
 - **Unsure?** It goes to `800_INBOX/SORT`, with its name unchanged. `./bdos.sh inbox SORT --apply` then asks about each one; `=` means "same folder as the last one".
 - **Software projects, apps and the system folder of an older BDOS** are listed but not taken apart. Copy what you need of those as a whole.
 - **Nothing is left out in silence.** Links, hidden folders, `Library`, pipes and unreadable files are listed with the reason, first those that may hold logins, such as `.ssh`. Hidden folders and projects are listed as a whole with their number of files.
-- **At the end every copy is read once more** and compared with its original checksum.
+- **At the end everything is read once more**, the originals and the copies, and only if both are still what they were does BDOS call it complete. That makes `--apply` take longer: let it run overnight for a full drive.
 - The manifest in `000_SYSTEM/030_CHANGELOG` lists every file: copied, or a copy of which other file. Also what stayed on the drive and why.
 
 Comparing means reading, so the first plan of a full drive can take hours. It can be interrupted: checksums are kept in `~/Library/Caches/BDOS`, and the next run continues there.
