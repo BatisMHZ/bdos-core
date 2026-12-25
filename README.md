@@ -124,6 +124,8 @@ Add `--target /Volumes/FSM-BDOS` to work on a tree on an external APFS drive; it
 - Old folders go to their v2 homes. What BDOS does not recognise goes to `800_INBOX/FROM_<source>`.
 - Nothing is overwritten. If a different file already has the name, the copy goes to `800_INBOX/IMPORT_REVIEW`.
 - Every copy is compared with its original by SHA-256 before it gets its real name, so a damaged copy never lands among your files. The result is a manifest in `000_SYSTEM/030_CHANGELOG`.
+- `--skip <folder>` leaves a folder out without deleting it, for example `--skip 500_AGENTS`. A bare name that is not at the top, like `--skip node_modules`, leaves out every folder with that name.
+- The plan points out files that usually hold passwords or keys.
 - Interrupted? Run the same command again: finished files are recognised and skipped.
 - Links are copied as links and never followed. A Git repository that already exists here in a different state is left on the source and reported. Sockets, pipes and devices cannot be copied and are listed.
 - Files keep their dates, permissions, Finder tags and other macOS metadata. Folders the import creates keep their date, tags, Finder comment and "only for me" permission; folders that already exist keep their own. The tree you import into has to be on a drive with hard links, such as APFS; exFAT and FAT are refused, because there BDOS could not promise never to overwrite a file. Copying *from* them is fine.

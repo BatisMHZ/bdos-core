@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.1 - 2026-12-25
+
+From the first run on a real Mac, with 1.46 million files.
+
+- `import --skip <folder>` leaves a folder out without deleting it; `--skip node_modules` leaves out every folder with that name.
+- The import plan is faster, says that it is looking, and points out files that usually hold passwords or keys.
+- Fixed: file names were shown as `"//AGENTS.md` on macOS. Only the display was wrong.
+- Fixed: commands in the guides no longer carry `#` comments, which the Terminal of macOS does not accept.
+
 ## 2.2.0 - 2026-12-24
 
 - New command `setup`: checks encryption, backup, free space, Git, Homebrew, apps and agent rules, and says how to fix what is missing. `--apply` installs the apps in your Brewfile; it changes no settings.

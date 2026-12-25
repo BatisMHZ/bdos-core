@@ -671,6 +671,25 @@ done
 N="$SANDBOX/dangling"; mkdir "$N"; ln -s "$OUTSIDE/README.md" "$N/README.md"; "$RUN" --target "$N" --force > /dev/null 2>&1
 check "a README link that leads nowhere is not followed" test "$(ls "$OUTSIDE")" = "keep.md"
 
+echo "Import: leaving folders out, and logins"
+SK="$SANDBOX/skipdrive"; mkdir -p "$SK/500_AGENTS/old" "$SK/200_PROJECTS/240_WEB/node_modules/x" "$SK/200_PROJECTS/240_WEB/src/node_modules" "$SK/750_VAULT/03_NOTES" "$SK/odd [x]*"
+echo 1 > "$SK/500_AGENTS/old/a"; echo 2 > "$SK/200_PROJECTS/240_WEB/node_modules/x/b"; echo 3 > "$SK/200_PROJECTS/240_WEB/src/node_modules/c"; echo 4 > "$SK/200_PROJECTS/240_WEB/src/app.ts"
+echo 5 > "$SK/750_VAULT/03_NOTES/500_AGENTS.md"; echo 6 > "$SK/odd [x]*/d"; echo KEY=1 > "$SK/200_PROJECTS/240_WEB/.env"; echo KEY= > "$SK/200_PROJECTS/240_WEB/.env.example"
+echo m > "$SK/750_VAULT/03_NOTES/._lonely"
+N="$SANDBOX/skipmac"; "$RUN" --target "$N" > /dev/null 2>&1
+expect_exit 0 "plan warns of logins" "$RUN" import "$SK" --target "$N"
+check "names the file" grep -q "  200_PROJECTS/240_WEB/.env$" "$OUT"
+check "not the example" test -z "$(grep "env.example" "$OUT")"
+expect_exit 2 "a folder that is not there" "$RUN" import "$SK" --target "$N" --skip 200_PROJECTS/nope
+expect_exit 2 "a folder outside" "$RUN" import "$SK" --target "$N" --skip ../x
+expect_exit 0 "leave out three" "$RUN" import "$SK" --skip 500_AGENTS/ --skip node_modules --skip "odd [x]*" --target "$N" --apply
+check "the folder is not copied" test ! -e "$N/500_AGENTS/old"
+check "nor any with that name" test -z "$(find "$N" -name node_modules)"
+check "nor one with odd characters" test ! -e "$N/800_INBOX/FROM_SKIPDRIVE"
+check "the rest is" test -f "$N/200_PROJECTS/240_WEB/src/app.ts" -a -f "$N/700_KNOWLEDGE/720_NOTES/500_AGENTS.md" -a -f "$N/700_KNOWLEDGE/720_NOTES/._lonely"
+check "and the manifest says so" test "$(cat "$N"/000_SYSTEM/030_CHANGELOG/*_import_*.tsv | grep -c "^left out by --skip")" -eq 3
+expect_exit 0 "later without --skip" "$RUN" import "$SK" --target "$N" --apply; check "brings the rest" test -f "$N/500_AGENTS/old/a" -a -f "$N/200_PROJECTS/240_WEB/node_modules/x/b"
+
 echo "Import: killed at every stage"
 J="$SANDBOX/killdrive"; mkdir -p "$J/750_VAULT/03_NOTES/sub" "$J/750_VAULT/05_PLAYBOOKS" "$J/000_SYSTEM/04_SOPS" "$J/200_PROJECTS/220_KILL/empty"
 for f in 1 2 3 4 5 6; do echo "note $f" > "$J/750_VAULT/03_NOTES/sub/$f.md"; done

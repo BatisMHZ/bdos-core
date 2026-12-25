@@ -37,7 +37,7 @@ set -euo pipefail
 LC_ALL=C
 export LC_ALL
 
-BDOS_VERSION="2.2.0"
+BDOS_VERSION="2.2.1"
 SCRIPT_NAME="$(basename "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -263,6 +263,8 @@ TEMPLATE_PROJECT=""
 BREWFILE=""
 FULL=0
 SEARCH_WORDS=()
+SKIP_FOLDERS=()
+SKIP_TESTS=()
 SUGGESTION=""
 BECAUSE=""
 DRY_RUN=0
@@ -293,6 +295,7 @@ Start
   import <folder>         Show how a drive or an older BDOS (v1 or v2) would be copied in.
                           With --apply: copy it. The source is only read, and every
                           copy is checked against its original.
+                          --skip <folder> leaves one out; use it as often as needed.
 
 Every day
   status                  Everything at a glance: inbox, projects, rules, backup, space.
@@ -351,6 +354,7 @@ while [ "$#" -gt 0 ]; do
     --list)          LIST_FILES=1; shift ;;
     --template)      need_value "$@"; TEMPLATE="$2"; shift 2 ;;
     --full)          FULL=1; shift ;;
+    --skip)          need_value "$@"; SKIP_FOLDERS[${#SKIP_FOLDERS[@]}]="${2%/}"; shift 2 ;;
     --brewfile)      need_value "$@"; BREWFILE="$2"; shift 2 ;;
     --plain)         PRETTY=0; PRETTY_ERR=0; shift ;;
     --no-projects)   WITH_PROJECTS=0; shift ;;
@@ -2340,7 +2344,9 @@ import_cleanup() {
 # without names holding control characters (those are reported separately).
 # Sorted, so that of two clashing files the same one wins on every run.
 import_find() { # import_find <find tests...>
+  # Bash 3.2 stops at an empty list, hence the +.
   (cd "$IMPORT_SOURCE" && find . -mindepth 1 \
+    ${SKIP_TESTS[@]+"${SKIP_TESTS[@]}"} \
     \( -name .DS_Store -o -name .Spotlight-V100 -o -name .fseventsd -o -name .Trashes \
        -o -name .TemporaryItems -o -name .DocumentRevisions-V100 -o -name .VolumeIcon.icns \
        -o -name .localized -o -name .apdisk -o -name .com.apple.timemachine.donotpresent \
@@ -2767,6 +2773,38 @@ import_sizes() { # import_sizes <root> <list> : prints bytes TAB path
   (cd "$1" && sed -e 's|^|./|' "$2" | tr '\n' '\0' | xargs -0 "${tool[@]}" 2>/dev/null || true) | sed -e "s|${TAB}\./|${TAB}|"
 }
 
+# --skip: a path from the top of the source leaves out that folder; a bare name
+# that is not at the top leaves out every folder with that name.
+import_skips() {
+  local s glob
+  : > "$IMPORT_TMP/skipped"
+  for s in ${SKIP_FOLDERS[@]+"${SKIP_FOLDERS[@]}"}; do
+    s="${s#"$IMPORT_SOURCE/"}"
+    s="${s#./}"
+    case "$s" in ""|/*|../*|*/../*|..) warn "ERROR: --skip '$s': give a folder inside the source, like 500_AGENTS"; exit 2 ;; esac
+    glob="$(printf '%s' "$s" | sed -e 's/[][*?\\]/\\&/g')"
+    if [ -e "$IMPORT_SOURCE/$s" ]; then
+      SKIP_TESTS=(${SKIP_TESTS[@]+"${SKIP_TESTS[@]}"} -path "./$glob" -prune -o)
+      printf '%s\n' "$s" >> "$IMPORT_TMP/skipped"
+    else
+      case "$s" in */*) warn "ERROR: --skip '$s': there is no such folder in the source"; exit 2 ;; esac
+      SKIP_TESTS=(${SKIP_TESTS[@]+"${SKIP_TESTS[@]}"} -type d -name "$glob" -prune -o)
+      printf 'every folder named %s\n' "$s" >> "$IMPORT_TMP/skipped"
+    fi
+  done
+}
+
+import_warn_logins() { # names that usually hold logins or keys
+  local n
+  cut -f 1 "$IMPORT_TMP/files" | grep -E '(^|/)(\.env(\.(local|production|development|staging))?|auth\.json|\.?credentials(\.json)?|id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.npmrc|\.pypirc)$|\.(p12|keychain-db)$' \
+    | grep -v '/node_modules/' > "$IMPORT_TMP/logins" || true
+  n="$(count_lines < "$IMPORT_TMP/logins")"
+  if [ "$n" -eq 0 ]; then return 0; fi
+  log "May hold passwords or keys ($n file(s)); BDOS is no place for them:"
+  head -n 10 "$IMPORT_TMP/logins" | sed -e 's/^/  /'
+  if [ "$n" -gt 10 ]; then log "  ... and $((n - 10)) more"; fi
+}
+
 resolve_source() { # checks IMPORT_SOURCE and makes it the real place
   local src_real target_real
   # shellcheck disable=SC2088
@@ -2811,6 +2849,7 @@ run_import() {
   log ""
 
   log "Looking through the files. With many of them this takes a few minutes."
+  import_skips
   import_build_map
   import_check_repos
   # ._name files only carry macOS metadata of "name"; cp takes that along.
@@ -2819,17 +2858,18 @@ run_import() {
   import_find ! -type f ! -type d ! -type l | import_map_paths | cut -f 1 > "$IMPORT_TMP/special"
   # Empty folders matter inside projects (Git needs them), not as v1 scaffolding.
   import_find -type d -empty | awk -F/ '($1 == "200_PROJECTS" && NF > 1) || NF > 2' | import_map_paths > "$IMPORT_TMP/dirs"
-  (cd "$IMPORT_SOURCE" && find . -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" -print 2>/dev/null) \
+  (cd "$IMPORT_SOURCE" && find . -mindepth 1 ${SKIP_TESTS[@]+"${SKIP_TESTS[@]}"} -name '*[[:cntrl:]]*' ! -name "$(printf 'Icon\r')" -print 2>/dev/null) \
     | tr '\r\t' '??' > "$IMPORT_TMP/names" || true
 
-  : > "$IMPORT_TMP/new"; : > "$IMPORT_TMP/taken"
+  exec 4> "$IMPORT_TMP/new" 5> "$IMPORT_TMP/taken"
   while IFS="$TAB" read -r from to _; do
     if [ -e "$TARGET/$to" ] || [ -L "$TARGET/$to" ]; then
-      printf '%s\t%s\n' "$from" "$to" >> "$IMPORT_TMP/taken"
+      printf '%s\t%s\n' "$from" "$to" >&5
     else
-      printf '%s\t%s\n' "$from" "$to" >> "$IMPORT_TMP/new"
+      printf '%s\t%s\n' "$from" "$to" >&4
     fi
   done < "$IMPORT_TMP/files"
+  exec 4>&- 5>&-
   total="$(count_lines < "$IMPORT_TMP/files")"
   taken="$(count_lines < "$IMPORT_TMP/taken")"
   # Two source files that end up under the same name (macOS ignores case).
@@ -2855,6 +2895,11 @@ run_import() {
     log "Left on the source, because a different version of this Git repository is already here:"
     sed -e 's/^/  /' "$IMPORT_TMP/skip"
   fi
+  if [ -s "$IMPORT_TMP/skipped" ]; then
+    log "Left out, as you asked:"
+    sed -e 's/^/  /' "$IMPORT_TMP/skipped"
+  fi
+  import_warn_logins
   if [ -s "$IMPORT_TMP/worktrees" ]; then
     log "Linked Git worktrees: they point to a repository elsewhere, run 'git worktree repair' there afterwards:"
     sed -e 's/^/  /' "$IMPORT_TMP/worktrees"
@@ -2884,7 +2929,9 @@ run_import() {
   if [ "$APPLY" -ne 1 ]; then
     log ""
     log "See every file:  add --list"
-    log "Copy it:         ./$SCRIPT_NAME import \"$IMPORT_SOURCE\" --target \"$TARGET\" --apply"
+    if [ "$total" -gt 100000 ]; then log "That is a lot of files. Leave a folder out with, for example: --skip node_modules"; fi
+    if [ -s "$IMPORT_TMP/skipped" ]; then log "Copy it:         the same command again, with --apply at the end"
+    else log "Copy it:         ./$SCRIPT_NAME import \"$IMPORT_SOURCE\" --target \"$TARGET\" --apply"; fi
     return 0
   fi
 
@@ -2925,6 +2972,7 @@ run_import() {
     printf 'result\tsha256\tsource\tdestination\n'
     cat "$IMPORT_TMP/journal"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (Git repository differs)${TAB}-${TAB}/" "$IMPORT_TMP/skip"
+    sed -e "s/\$/${TAB}-/" -e "s/^/left out by --skip${TAB}-${TAB}/" "$IMPORT_TMP/skipped"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (socket, pipe or device)${TAB}-${TAB}/" "$IMPORT_TMP/special"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (name)${TAB}-${TAB}/" "$IMPORT_TMP/names"
     sed -e "s/\$/${TAB}-/" -e "s/^/not imported (unreadable)${TAB}-${TAB}/" "$IMPORT_TMP/unreadable"
@@ -2952,17 +3000,14 @@ run_import() {
 }
 
 import_drop_sidecars() { # leave out ._name where name itself exists
-  local p base dir
-  while IFS= read -r p; do
-    base="${p##*/}"
-    case "$base" in
-      ._?*)
-        dir="${p%"$base"}"
-        if [ -e "$IMPORT_SOURCE/$dir${base#._}" ]; then continue; fi
-        ;;
-    esac
-    printf '%s\n' "$p"
-  done
+  cat > "$IMPORT_TMP/withsidecars"
+  awk '
+    { base = $0; sub(/.*\//, "", base); side = (substr(base, 1, 2) == "._" && length(base) > 2) }
+    NR == FNR { if (side) want[substr($0, 1, length($0) - length(base)) substr(base, 3)] = 1; next }
+    FNR == 1 { pass++ }
+    pass == 1 { if ($0 in want) have[$0] = 1; next }
+    { if (side && (substr($0, 1, length($0) - length(base)) substr(base, 3)) in have) next; print }
+  ' "$IMPORT_TMP/withsidecars" "$IMPORT_TMP/withsidecars" "$IMPORT_TMP/withsidecars"
 }
 
 # ---------------------------------------------------------------------------
