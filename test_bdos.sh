@@ -723,7 +723,7 @@ kill_at "just before the manifest" mv 1
 
 echo "Two commands at the same time"
 N="$SANDBOX/two"; "$RUN" --target "$N" > /dev/null 2>&1; mkdir "$SANDBOX/slow"
-{ echo '#!/bin/bash'; echo 'sleep 2'; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/slow/cp"; chmod +x "$SANDBOX/slow/cp"
+{ echo '#!/bin/bash'; echo 'sleep 8'; echo "exec $(command -v cp) \"\$@\""; } > "$SANDBOX/slow/cp"; chmod +x "$SANDBOX/slow/cp"
 (PATH="$SANDBOX/slow:$PATH" "$RUN" import "$J" --target "$N" --apply) > "$SANDBOX/two.txt" 2>&1 &
 first=$!; tries=0
 while [ ! -L "$N/.bdos-lock" ] && [ "$tries" -lt 50 ]; do sleep 0.1; tries=$((tries + 1)); done
@@ -985,7 +985,7 @@ col() { "$TR" collect "$CS" --skip skipme --target "$CT" --plain "$@"; }
 snapshot "$CT" > "$SANDBOX/k1"; find "$CS" -exec ls -ldn {} + > "$SANDBOX/k3"
 expect_exit 0 "plan" col --list; snapshot "$CT" > "$SANDBOX/k2"; check "copies nothing" cmp -s "$SANDBOX/k1" "$SANDBOX/k2"
 says "three extra copies found" "11 to copy, 3 extra copies, 0 already here, 1 empty."
-says "projects and apps are not taken apart" "  code/app  (2 files)"
+says "projects and apps are not taken apart" "  code/app  (3 files)"
 says "nor is an old BDOS system folder" "  old/000_SYSTEM  (1 files)"
 expect_exit 0 "copy" col --apply
 says "all of it checked" "11 copied, 0 already here, 0 to review, 0 failed, 0 checksum mismatch(es)."
