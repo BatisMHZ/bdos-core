@@ -2773,6 +2773,35 @@ import_final_batch() { # the checksums of finished copies, for the last look
   : > "$IMPORT_TMP/batch"
 }
 
+# What was on the source when the lists were made, and what is there at the end.
+# Something that appeared in between is in no list, so it has to be looked for.
+import_remember_source() {
+  cat "$IMPORT_TMP/withsidecars" "$IMPORT_TMP/scan.l" "$IMPORT_TMP/scan.s" "$IMPORT_TMP/scan.n" | LC_ALL=C sort > "$IMPORT_TMP/inventory"
+  file_facts "$IMPORT_SOURCE" "$IMPORT_TMP/scan.l" exact > "$IMPORT_TMP/links.facts"
+}
+
+import_recount_source() { # adds what is new or different to the manifest
+  cat "$IMPORT_TMP/unreadable" > "$IMPORT_TMP/unreadable.kept"
+  { import_find ! -type d; import_unsafe_names | sed -e 's|^\./||'; } | LC_ALL=C sort > "$IMPORT_TMP/inventory.now"
+  mv "$IMPORT_TMP/unreadable.kept" "$IMPORT_TMP/unreadable"
+  import_check_source
+  LC_ALL=C comm -13 "$IMPORT_TMP/inventory" "$IMPORT_TMP/inventory.now" \
+    | awk -v OFS='\t' '{ print "NEW ON SOURCE", "-", $0, "-", "appeared while BDOS was working" }' > "$IMPORT_TMP/recount"
+  file_facts "$IMPORT_SOURCE" "$IMPORT_TMP/scan.l" exact > "$IMPORT_TMP/links.now"
+  awk -F'\t' -v OFS='\t' '
+    FILENAME == ARGV[1] { is[$3] = $1 OFS $2; next }
+    is[$3] != $1 OFS $2 { print "SOURCE CHANGED", "-", $3, "-", "a link that was changed or removed while BDOS was working" }' "$IMPORT_TMP/links.now" "$IMPORT_TMP/links.facts" >> "$IMPORT_TMP/recount"
+  # Empty files are left by collect. One that has content now is not empty.
+  awk -F'\t' '/^empty, left/ { print $3 }' "$IMPORT_TMP/extra" > "$IMPORT_TMP/empties"
+  import_sizes "$IMPORT_SOURCE" "$IMPORT_TMP/empties" > "$IMPORT_TMP/empties.now"
+  awk -F'\t' -v OFS='\t' -v found="$IMPORT_TMP/recount" '
+    FILENAME == ARGV[1] { if ($1 > 0) filled[$2] = 1; next }
+    /^empty, left/ && ($3 in filled) { print "SOURCE CHANGED", "-", $3, "-", "was empty and has content now" >> found; next }
+    { print }' "$IMPORT_TMP/empties.now" "$IMPORT_TMP/extra" > "$IMPORT_TMP/extra.checked"
+  mv "$IMPORT_TMP/extra.checked" "$IMPORT_TMP/extra"
+  cat "$IMPORT_TMP/recount" >> "$IMPORT_TMP/extra"
+}
+
 import_source_batch() { # the checksums of the originals, for the last look
   if [ ! -s "$IMPORT_TMP/batch" ]; then return 0; fi
   cut -f 2 "$IMPORT_TMP/batch" > "$IMPORT_TMP/h.src.list"
@@ -2913,11 +2942,15 @@ run_import() {
   import_check_repos
   # ._name files only carry macOS metadata of "name"; cp takes that along.
   import_find -type f | import_drop_sidecars | import_map_paths > "$IMPORT_TMP/files"
-  import_find -type l | import_map_paths > "$IMPORT_TMP/links"
-  import_find ! -type f ! -type d ! -type l | import_map_paths | cut -f 1 > "$IMPORT_TMP/special"
+  import_find -type l > "$IMPORT_TMP/scan.l"
+  import_map_paths < "$IMPORT_TMP/scan.l" > "$IMPORT_TMP/links"
+  import_find ! -type f ! -type d ! -type l > "$IMPORT_TMP/scan.s"
+  import_map_paths < "$IMPORT_TMP/scan.s" | cut -f 1 > "$IMPORT_TMP/special"
   # Empty folders matter inside projects (Git needs them), not as v1 scaffolding.
   import_find -type d -empty | awk -F/ '($1 == "200_PROJECTS" && NF > 1) || NF > 2' | import_map_paths > "$IMPORT_TMP/dirs"
   import_unsafe_names > "$IMPORT_TMP/names"
+  sed -e 's|^\./||' "$IMPORT_TMP/names" > "$IMPORT_TMP/scan.n"
+  import_remember_source
 
   exec 4> "$IMPORT_TMP/new" 5> "$IMPORT_TMP/taken"
   while IFS="$TAB" read -r from to _; do
@@ -3068,6 +3101,14 @@ import_finish() {
     awk -F'\t' '$1 == "MISSING" || $1 == "CHANGED" { print "  " $1 "  " $4 } $1 == "NOT DONE" || $1 ~ /^SOURCE / { print "  " $1 "  " $3 }' "$IMPORT_TMP/journal" >&2
   fi
   if [ "$COMMAND" = "import" ]; then import_folder_details; fi
+  import_recount_source
+  if [ -s "$IMPORT_TMP/recount" ]; then
+    warn "The source was in use: this is new or different since BDOS made its list. Run the same command again:"
+    awk -F'\t' '{ print "  " $3 ": " $5 }' "$IMPORT_TMP/recount" > "$IMPORT_TMP/show"
+    head -n 50 "$IMPORT_TMP/show" >&2
+    if [ "$(count_lines < "$IMPORT_TMP/show")" -gt 50 ]; then warn "  ... and more, all in the manifest"; fi
+    final_bad=$((final_bad + $(count_lines < "$IMPORT_TMP/recount")))
+  fi
   if [ "$COMMAND" = "collect" ]; then
     collect_last_look
     if [ -s "$IMPORT_TMP/later" ]; then
@@ -3221,6 +3262,7 @@ run_collect() {
       print path > (o "/" (type == "f" ? "found" : type == "l" ? "links.left" : "special"))
     }
     END { for (p in c) print c[p] "\t" p > (o "/units.count"); for (p in g) print p "\t" g[p] > (o "/groups") }' "$IMPORT_TMP/units" -
+  import_remember_source
   # The same counted by a search of its own. Nothing may fall between.
   touch "$IMPORT_TMP/links.left" "$IMPORT_TMP/names.inside"
   all="$(import_find ! -type d | count_lines)"

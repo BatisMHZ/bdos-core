@@ -8,6 +8,7 @@
 - `collect` and `import` read every copy once more at the end and compare its checksum, not only its size.
 - `collect` lists everything it leaves on the source: links, hidden folders, possible logins, app data, pipes. A separate count makes sure that nothing is missing from the list.
 - Both read the originals again at the end too, also those left as duplicates or already here. If one changed or vanished in the meantime, the result is "not complete" and the manifest names it.
+- At the end the source is searched once more. New files, changed links and empty files that got content are named, and the result is "not complete".
 - Names with a line break or tab are listed on one line each, also inside hidden folders and projects.
 - `inbox SORT` works through one folder of the inbox; `=` repeats the last folder.
 

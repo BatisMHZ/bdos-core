@@ -1100,7 +1100,23 @@ echo 12345 > "$IL/800_INBOX/same.pdf"; rm -f "$CT/800_INBOX/new.pdf"; after new.
 expect_exit 6 "import: original of a copy changes" wimp; says "is named" "SOURCE CHANGED  800_INBOX/new.pdf"
 echo 99999 > "$IL/800_INBOX/same.pdf"; echo new > "$IL/800_INBOX/new.pdf"; rm -f "$CT/800_INBOX/new.pdf"; after same.pdf "echo 11111 > '$IL/800_INBOX/same.pdf'"
 expect_exit 6 "import: original of a file to review changes" wimp; says "is named" "SOURCE CHANGED  800_INBOX/same.pdf"
-rm -rf "$SANDBOX/wrap"
+
+echo "Something appears on the source during the copy"
+rm -rf "$IL" "$CT"; mkdir -p "$IL/800_INBOX"; "$TR" --target "$CT" > /dev/null 2>&1; echo new > "$IL/800_INBOX/new.pdf"; ln -s here "$IL/800_INBOX/goto"
+after new.pdf "echo late > '$IL/800_INBOX/late.pdf'"
+expect_exit 6 "import: a new file" wimp; says "is named" "800_INBOX/late.pdf: appeared while"; check "and never called complete" test -z "$(grep "Every copy matches" "$OUT")"
+check "and in the manifest" test "$(manifest | grep -c "^NEW ON SOURCE.*800_INBOX/late.pdf")" -eq 1
+rm -rf "$SANDBOX/wrap"; expect_exit 0 "again" wimp; check "brings it over" test "$(cat "$CT/800_INBOX/late.pdf")" = late
+echo more > "$IL/800_INBOX/more.pdf"; after more.pdf "ln -sfn there '$IL/800_INBOX/goto'"
+expect_exit 6 "import: a link gets another goal" wimp; says "is named" "800_INBOX/goto: a link that was changed"
+for i in a/late.pdf .late/f a/.hid2 proj/late.ts "a/$(printf 'la\nte')"; do
+  fresh; mkdir -p "$L/.late" "$L/proj"; echo '{}' > "$L/proj/package.json"; after Rechnung-A.pdf "echo late > '$L/$i'"
+  j="$(printf '%s' "$i" | tr '\n' '?')"; expect_exit 6 "collect: a new file, $j" wlef; says "is named" "  $j: appeared while"; check "and in the manifest" test "$(manifest | grep -cF "NEW ON SOURCE	-	$j	")" -eq 1
+done
+fresh; : > "$L/a/empty.pdf"; after Rechnung-A.pdf "echo filled > '$L/a/empty.pdf'"
+expect_exit 6 "collect: an empty file gets content" wlef; says "is named" "a/empty.pdf: was empty and has content now"
+check "and in the manifest, not as empty" test "$(manifest | grep "a/empty.pdf" | cut -f 1)" = "SOURCE CHANGED"
+rm -rf "$SANDBOX/wrap"; expect_exit 0 "again" lef --apply; check "brings it over" test "$(grep -rlx filled "$CT/800_INBOX" | wc -l)" -eq 1
 
 fresh; mkdir -p "$L/.hid/deep" "$L/proj" "$L/node_modules"; echo '{}' > "$L/proj/package.json"
 for i in .hid/deep proj node_modules; do echo x > "$L/$i/$(printf 'invoice\ndraft.pdf')"; done; echo y > "$L/.hid/plain"; echo z > "$L/.hid/$(printf 'tab\there')"
