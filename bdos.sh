@@ -2753,6 +2753,14 @@ import_in_batches() { # import_in_batches <list> <function> <word for progress>
   "$2"
 }
 
+import_final_batch() { # the checksums of finished copies, for the last look
+  if [ ! -s "$IMPORT_TMP/batch" ]; then return 0; fi
+  import_check_target
+  cut -f 3 "$IMPORT_TMP/batch" > "$IMPORT_TMP/h.copy.list"
+  import_hashes "$TARGET" "$IMPORT_TMP/h.copy.list" >> "$IMPORT_TMP/finalhashes"
+  : > "$IMPORT_TMP/batch"
+}
+
 import_copy_link() { # recreate a link as a link; what it points to is never read
   local points
   points="$(readlink "$IMPORT_SOURCE/$1")"
@@ -2997,19 +3005,31 @@ import_finish() {
   done < "$IMPORT_TMP/links"
   import_check_source
 
-  # Last look: is every file that was reported as done there, with its size?
+  # Last look: is every file that was reported as done there, with its size
+  # and its content? All copies are read once more, from their final place.
   awk -F'\t' '$1 == "copied" || $1 == "identical" || $1 == "review" { print $4 }' "$IMPORT_JOURNAL" > "$IMPORT_TMP/final"
+  awk -F'\t' -v OFS='\t' '$1 == "copied" || $1 == "identical" || $1 == "review" { print $3, $4 }' "$IMPORT_JOURNAL" > "$IMPORT_TMP/finalpairs"
+  : > "$IMPORT_TMP/finalhashes"
+  import_in_batches "$IMPORT_TMP/finalpairs" import_final_batch "checked again"
   import_sizes "$TARGET" "$IMPORT_TMP/final" > "$IMPORT_TMP/finalsizes"
   awk -F'\t' -v OFS='\t' '
     FILENAME == ARGV[1] { s[$2] = $1; next }
     FILENAME == ARGV[2] { d[$2] = $1; next }
+    FILENAME == ARGV[3] { h[$2] = $1; next }
+    FILENAME == ARGV[4] { due[$1] = 1; next }
     $1 == "staging" { next }
-    $1 == "copied" || $1 == "identical" || $1 == "review" { if (!($4 in d) || s[$3] != d[$4]) $1 = "MISSING" }
-    { print }' "$IMPORT_TMP/sizes" "$IMPORT_TMP/finalsizes" "$IMPORT_JOURNAL" > "$IMPORT_TMP/journal"
-  final_bad="$(grep -c "^MISSING$TAB" "$IMPORT_TMP/journal" || true)"
+    $1 != "folder" { delete due[$3] }
+    $1 == "copied" || $1 == "identical" || $1 == "review" {
+      if (!($4 in d)) $1 = "MISSING"
+      else if (!($4 in h) || h[$4] != $2 || s[$3] != d[$4]) $1 = "CHANGED"
+    }
+    { print }
+    END { for (p in due) print "NOT DONE", "-", p, "-" }' \
+    "$IMPORT_TMP/sizes" "$IMPORT_TMP/finalsizes" "$IMPORT_TMP/finalhashes" "$IMPORT_TMP/files" "$IMPORT_JOURNAL" > "$IMPORT_TMP/journal"
+  final_bad="$(grep -c -e "^MISSING$TAB" -e "^CHANGED$TAB" -e "^NOT DONE$TAB" "$IMPORT_TMP/journal" || true)"
   if [ "$final_bad" -gt 0 ]; then
-    warn "Changed or gone since it was copied:"
-    awk -F'\t' '$1 == "MISSING" { print "  " $4 }' "$IMPORT_TMP/journal" >&2
+    warn "Changed or gone since it was copied, or not dealt with:"
+    awk -F'\t' '$1 == "MISSING" || $1 == "CHANGED" { print "  " $1 "  " $4 } $1 == "NOT DONE" { print "  " $1 "  " $3 }' "$IMPORT_TMP/journal" >&2
   fi
   if [ "$COMMAND" = "import" ]; then import_folder_details; fi
   {
