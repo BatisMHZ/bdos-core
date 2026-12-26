@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.3.0 - in development
+## 2.4.0 - in development (tested before as 2.3.0)
 
 - New command `collect`: takes one copy of each file from a messy drive with many duplicates, sorts it in, cleans up its name, and puts what it is unsure about in `800_INBOX/SORT`. The drive is only read.
 - The manifest also says why each file was sorted where it is, and lists every place a duplicate was found.

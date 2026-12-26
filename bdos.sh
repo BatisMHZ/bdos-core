@@ -37,7 +37,7 @@ set -euo pipefail
 LC_ALL=C
 export LC_ALL
 
-BDOS_VERSION="2.3.0"
+BDOS_VERSION="2.4.0"
 SCRIPT_NAME="$(basename "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
