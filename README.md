@@ -149,6 +149,7 @@ That shows a plan; `--apply` copies. The drive is only read.
 
 - **One copy of each file.** Files are compared by content, not by name. Of equal files the one with the cleanest name wins. What is already in BDOS, under any name and in any folder, is not copied again.
 - **Sorted** by the words in its name, then by the folder it was in, with the same rules as the inbox. Files from an older BDOS keep their place.
+- **Folders that belong together** stay together, with their names, if you list them in `000_SYSTEM/010_RULES/COLLECT_FOLDERS.txt`, one per line: `01_PERSONAL/Case X|300_PERSONAL/310_ID_AND_LEGAL/Case X`. The longest matching name wins. `AGENTS.md` and `CLAUDE.md` of an old system go to `SORT` instead.
 - **Cleaner names:** `Rechnung Telekom 01.03.2025 (1).pdf` becomes `2025-03-01_Rechnung-Telekom.pdf`. `--keep-names` switches that off. Two different files with one name become `name` and `name_v02`.
 - **Unsure?** It goes to `800_INBOX/SORT`, with its name unchanged. `./bdos.sh inbox SORT --apply` then asks about each one; `=` means "same folder as the last one".
 - **Software projects, apps and the system folder of an older BDOS** are listed but not taken apart. Copy what you need of those as a whole.

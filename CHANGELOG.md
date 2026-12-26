@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.4.1 - in development
+
+- `collect` keeps folders together that are listed in `000_SYSTEM/010_RULES/COLLECT_FOLDERS.txt`. Of equal files, the one in such a folder is kept.
+- Old `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` go to `SORT`, so that they do not become active. Files with recovery codes are pointed out.
+
 ## 2.4.0 - in development (tested before as 2.3.0)
 
 - New command `collect`: takes one copy of each file from a messy drive with many duplicates, sorts it in, cleans up its name, and puts what it is unsure about in `800_INBOX/SORT`. The drive is only read.

@@ -1034,6 +1034,23 @@ CT="$SANDBOX/collected3"; "$TR" --target "$CT" > /dev/null 2>&1; rm -rf "$HOME/.
 check "killed while copying" test -L "$CT/.bdos-lock"
 expect_exit 0 "again" col --apply; check "every different file once" test "$(find "$CT" -type f ! -path '*/000_SYSTEM/*' -mindepth 2 -exec cat {} + | sort | uniq -d | wc -l)" -eq 0 -a "$(find "$CT" -mindepth 2 -type f ! -path '*/000_SYSTEM/*' | wc -l)" -eq 15
 
+echo "Collect: folders that belong together"
+K="$SANDBOX/oldtree"; CT="$SANDBOX/together"; "$TR" --target "$CT" > /dev/null 2>&1
+mkdir -p "$K"/{Downloads,"01_HOME/Case X/Scans",01_HOME/Health,02_FIRM,"BACKUP/01_HOME/Case X"}
+echo p1 > "$K/01_HOME/Case X/Passport copy.pdf"; echo p1 > "$K/Downloads/Passport.pdf"; echo p1 > "$K/BACKUP/01_HOME/Case X/Passport copy.pdf"
+echo r1 > "$K/01_HOME/Case X/Rechnung 01.02.2024.pdf"; echo i > "$K/01_HOME/Case X/Scans/1.jpg"; echo h > "$K/01_HOME/Health/b.pdf"; echo o > "$K/02_FIRM/M&M (a).txt"; echo rules > "$K/01_HOME/AGENTS.md"; echo rc > "$K/Downloads/github-recovery-codes.txt"
+tog() { "$TR" collect "$K" --target "$CT" --plain "$@"; }
+own="$CT/000_SYSTEM/010_RULES/COLLECT_FOLDERS.txt"; mkdir -p "${own%/*}"
+for i in "01_HOME" "01_HOME|/etc" "01_HOME|../x" "01_HOME|800_INBOX" "|600_FINANCE" "a|300_PERSONAL|b"; do echo "$i" > "$own"; expect_exit 2 "wrong line stops it: $i" tog; done
+printf '# mine\n\n 01_HOME | 300_PERSONAL\n01_HOME/Case X|300_PERSONAL/310_ID_AND_LEGAL/Case X/\r\n01_HOME/Health|300_PERSONAL/320_HEALTH\n02_FIRM|100_BUSINESS/FIRM\n' > "$own"
+expect_exit 0 "copy" tog --apply; says "recovery codes are pointed out" "Downloads/github-recovery-codes.txt"
+F="$CT/300_PERSONAL/310_ID_AND_LEGAL/Case X"
+check "together, names unchanged" test -f "$F/Passport copy.pdf" -a -f "$F/Rechnung 01.02.2024.pdf" -a -f "$F/Scans/1.jpg"
+check "the copy in the known folder was kept, once" test "$(grep -rlx p1 "$CT" | wc -l)" -eq 1
+check "the longer line wins" test -f "$CT/300_PERSONAL/320_HEALTH/b.pdf"; check "special characters" test -f "$CT/100_BUSINESS/FIRM/M&M (a).txt"
+check "old rules for agents do not become active" test -f "$CT/800_INBOX/SORT/AGENT_RULES/AGENTS.md" -a ! -e "$CT/300_PERSONAL/AGENTS.md"
+expect_exit 0 "again" tog --apply; says "nothing new" " 0 to copy"
+
 echo "Collect: nothing is left out in silence"
 L="$SANDBOX/leftovers"; mkdir -p "$L"/{.ssh,.config/tool,.claude,.stuff,a,b,code/.git,web/node_modules/z,Library/Mail,node_modules/q,"$(printf 'line\nbreak')"}
 for i in .ssh/id .config/tool/c .claude/s .stuff/s code/.git/g web/package.json web/node_modules/z/z Library/Mail/m node_modules/q/q a/.env; do echo "$i" > "$L/$i"; done

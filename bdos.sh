@@ -37,7 +37,7 @@ set -euo pipefail
 LC_ALL=C
 export LC_ALL
 
-BDOS_VERSION="2.4.0"
+BDOS_VERSION="2.4.1"
 SCRIPT_NAME="$(basename "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -2106,6 +2106,7 @@ run_template() {
 # (steuererkl finds Steuererklaerung in both). @YEAR is the year in the file
 # name, or else of the file. Your own lines go in $INBOX_RULES_FILE and come first.
 INBOX_RULES_FILE="000_SYSTEM/010_RULES/INBOX_RULES.txt"
+COLLECT_FOLDERS_FILE="000_SYSTEM/010_RULES/COLLECT_FOLDERS.txt"
 read -r -d '' INBOX_RULES <<'EOF' || true
 steuerbescheid,steuererkl,lohnsteuerbescheinigung,finanzamt,tax return,tax assessment|600_FINANCE/650_TAX/@YEAR
 gehaltsabrechnung,lohnabrechnung,entgeltabrechnung,verdienstabrechnung,payslip,kontoauszug,bank statement,account statement|600_FINANCE/640_STATEMENTS/@YEAR
@@ -2885,7 +2886,7 @@ import_skips() {
 
 import_warn_logins() { # names that usually hold logins or keys
   local n
-  cut -f 1 "$IMPORT_TMP/files" | grep -E '(^|/)(\.env(\.(local|production|development|staging))?|auth\.json|\.?credentials(\.json)?|id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.npmrc|\.pypirc)$|\.(p12|keychain-db)$' \
+  cut -f 1 "$IMPORT_TMP/files" | grep -E '(^|/)(\.env(\.(local|production|development|staging))?|auth\.json|\.?credentials(\.json)?|id_(rsa|dsa|ecdsa|ed25519)|\.netrc|\.npmrc|\.pypirc)$|\.(p12|keychain-db)$|[Rr]ecovery[-_ ]?[Cc]odes?[^/]*$' \
     | grep -v '/node_modules/' > "$IMPORT_TMP/logins" || true
   n="$(count_lines < "$IMPORT_TMP/logins")"
   if [ "$n" -eq 0 ]; then return 0; fi
@@ -3291,17 +3292,25 @@ run_collect() {
   awk -F'\t' 'FILENAME == ARGV[1] { have[$2] = 1; next } !($0 in have) { print "  " $0 }' "$IMPORT_TMP/hash.src" "$IMPORT_TMP/read.src" > "$IMPORT_TMP/unread"
   if [ -s "$IMPORT_TMP/unread" ]; then warn "Could not be read just now. With --apply it is tried again, and reported if that fails:"; cat "$IMPORT_TMP/unread" >&2; fi
 
-  # Of equal files keep the one with the cleanest name, then not from a backup
-  # folder, then the oldest, then the shortest path.
+  { while IFS='|' read -r all copies; do case "$copies" in ""|INBOX|PROJECT:*|800_INBOX*) ;; *) echo "$all|$copies" ;; esac; done <<< "$UPGRADE_SPEC"
+    while IFS= read -r all; do case "$all" in 800_INBOX|900_ARCHIVE) ;; *) echo "$all|$all" ;; esac; done <<< "$(zone_names)"; } > "$IMPORT_TMP/zonemap"
+  collect_own_folders >> "$IMPORT_TMP/zonemap"
+
+  # Of equal files keep the one that already lies in a known folder, then the
+  # one with the cleanest name, then not from a backup folder, then the oldest,
+  # then the shortest path.
   awk -F'\t' -v OFS='\t' '
     FILENAME == ARGV[1] { h[$2] = $1; next }
+    FILENAME == ARGV[2] { i = index($0, "|"); if (substr($0, i + 1) !~ /^900_ARCHIVE/) zone[substr($0, 1, i - 1)] = 1; next }
     $1 == 0 { print "empty", "-", "0", $3; next }
     {
+      known = 0; n = split($3, a, "/")
+      for (i = 1; i < n && !known; i++) { p = ""; for (k = i; k < n && k < i + 4; k++) { p = p (k > i ? "/" : "") a[k]; if (p in zone) known = 1 } }
       name = tolower($3); path = name; sub(/.*\//, "", name)
       bad = (name ~ /(copy|kopie|copia)|\([0-9]+\)|[ _-][0-9]\.[a-z0-9]+$/) ? 1 : 0
       old = (path ~ /backup|trash|papierkorb|old files|sicherung|\/old\//) ? 1 : 0
-      print (($3 in h) ? h[$3] : "single:" $3), bad old, sprintf("%015d", $2), sprintf("%05d", length($3)), $3
-    }' "$IMPORT_TMP/hash.src" "$IMPORT_TMP/src.facts" | sort > "$IMPORT_TMP/ranked"
+      print (($3 in h) ? h[$3] : "single:" $3), (known ? 0 : 1) bad old, sprintf("%015d", $2), sprintf("%05d", length($3)), $3
+    }' "$IMPORT_TMP/hash.src" "$IMPORT_TMP/zonemap" "$IMPORT_TMP/src.facts" | sort > "$IMPORT_TMP/ranked"
   awk -F'\t' -v OFS='\t' -v extra="$IMPORT_TMP/extra" '
     FILENAME == ARGV[1] { if (!($1 in here)) here[$1] = $2; next }
     $1 == "empty" { print "empty, left on the source", "-", $4, "-" > extra; next }
@@ -3312,8 +3321,6 @@ run_collect() {
 
   inbox_all_rules > "$IMPORT_TMP/rules"
   existing_project_folders > "$IMPORT_TMP/projects"
-  { while IFS='|' read -r all copies; do case "$copies" in ""|INBOX|PROJECT:*|800_INBOX*) ;; *) echo "$all|$copies" ;; esac; done <<< "$UPGRADE_SPEC"
-    while IFS= read -r all; do case "$all" in 800_INBOX|900_ARCHIVE) ;; *) echo "$all|$all" ;; esac; done <<< "$(zone_names)"; } > "$IMPORT_TMP/zonemap"
   sort "$IMPORT_TMP/keep" | awk -v keep="$KEEP_NAMES" -f <(collect_sorter) \
     "$IMPORT_TMP/rules" "$IMPORT_TMP/projects" "$IMPORT_TMP/zonemap" "$IMPORT_TMP/src.facts" "$IMPORT_TMP/here" - > "$IMPORT_TMP/files"
   cut -f 1,2 "$IMPORT_TMP/files" > "$IMPORT_TMP/new"; : > "$IMPORT_TMP/taken"
@@ -3351,6 +3358,20 @@ run_collect() {
   fi
   import_finish
   if [ "$APPLY" -eq 1 ]; then log "Decide about the unsure ones: ./$SCRIPT_NAME inbox SORT --apply"; fi
+}
+
+# Own list of folders that stay together: old folder|new place. A mistake in it
+# stops the command, because files would otherwise go somewhere unexpected.
+collect_own_folders() {
+  local from to bad=0
+  if [ ! -f "$TARGET/$COLLECT_FOLDERS_FILE" ] || path_has_link "$COLLECT_FOLDERS_FILE"; then return 0; fi
+  tr -d '\r' < "$TARGET/$COLLECT_FOLDERS_FILE" | sed -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/[[:space:]]*|[[:space:]]*/|/' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' > "$IMPORT_TMP/own"
+  while IFS= read -r from; do
+    to="${from#*|}"; to="${to%/}"
+    case "$from" in *"|"*"|"*|"|"*|/*|*/"|"*) bad=1 ;; *"|"*) if ! inbox_dest_ok "$to"; then bad=1; fi ;; *) bad=1 ;; esac
+    if [ "$bad" -eq 1 ]; then warn "ERROR: $COLLECT_FOLDERS_FILE: this line is not right: $from"; exit 2; fi
+    printf '%s|%s\n' "${from%%|*}" "$to"
+  done < "$IMPORT_TMP/own"
 }
 
 # What stays behind: shown in short, listed completely with --list and in the
@@ -3467,11 +3488,12 @@ FILENAME == ARGV[4] { split($0, f, "\t"); p = substr($0, length(f[1]) + length(f
 FILENAME == ARGV[5] { used[tolower($0)] = 1; next }
 {
   n = split($0, a, "/"); name = a[n]; dest = ""; reason = ""; as_is = 0
-  # Already sorted in an older BDOS? Then keep that place.
+  # Rules an old system gave to AI agents must not become active in this one.
+  if (tolower(name) ~ /^(agents|claude|gemini)\.md$/) { dest = "800_INBOX/SORT/AGENT_RULES"; reason = "rules for AI agents, please check"; as_is = 1 }
+  # Already sorted in an older BDOS? Then keep that place. The longest name wins.
   for (i = 1; i < n && dest == ""; i++) {
-    two = a[i] "/" a[i + 1]
-    if (i + 1 < n && (two in zone)) { dest = zone[two]; k = i + 2 }
-    else if (a[i] in zone) { dest = zone[a[i]]; k = i + 1 }
+    p = ""
+    for (j = i; j < n && j < i + 4; j++) { p = p (j > i ? "/" : "") a[j]; if (p in zone) { dest = zone[p]; k = j + 1 } }
     if (dest != "") { for (; k < n; k++) dest = dest "/" a[k]; reason = "from an older BDOS"; as_is = 1 }
   }
   if (dest == "") { dest = by_rule(plain(name)); if (dest != "") reason = "name: " why }
