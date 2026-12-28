@@ -49,7 +49,7 @@ Each zone has one test. A file goes in the first zone whose test it passes.
 | `200_PROJECTS` | one folder per project |
 | `300_PERSONAL` | `310_ID_AND_LEGAL` `320_HEALTH` `330_HOME` `340_VEHICLE` `350_EDUCATION` `360_TRAVEL` |
 | `400_ASSETS` | `410_BRAND` `420_MEDIA` `430_FONTS` `440_TEMPLATES` `450_LICENSES` |
-| `500_AGENTS` | `510_RULES` `520_PROMPTS` `530_WORKFLOWS` `540_CONFIGS` `550_MEMORY` `560_LOGS` |
+| `500_AGENTS` | `510_RULES` `520_PROMPTS` `530_WORKFLOWS` `540_CONFIGS` `550_MEMORY` `560_LOGS` `570_DESKS` `580_SHARED` `590_TO_DELETE` |
 | `600_FINANCE` | `610_BUDGETS` `620_INVOICES` `630_RECEIPTS` `640_STATEMENTS` `650_TAX` `660_ACCOUNTING` |
 | `700_KNOWLEDGE` | `710_REFERENCE` `720_NOTES` `730_PLAYBOOKS` `740_CONTACTS` |
 | `800_INBOX` | none: flat, emptied weekly |
@@ -192,6 +192,8 @@ For a template of your own, make a folder `400_ASSETS/440_TEMPLATES/PROJECT_PODC
 - **Claude Code** loads the `CLAUDE.md` of every folder above the one it starts in. The generated `CLAUDE.md` contains only `@AGENTS.md`, so the rules also reach projects that have a `CLAUDE.md` of their own. The first time in a project it may ask you to approve that import: say yes.
 - **Cursor** reads `AGENTS.md` inside the folder you open, not above it. Add this once under Cursor Settings > Rules > User Rules: `Before your first action in any folder under ~/BDOS, read ~/BDOS/AGENTS.md and follow it.`
 - **Any other agent:** start with "Read ~/BDOS/AGENTS.md first and follow it."
+
+**Several agents.** Each has a desk in `570_DESKS`. A topic they share gets one folder in `580_SHARED/TEMP` with one `FINAL.md` and one `NOTES.md`. Finished drafts go to `590_TO_DELETE`, which only you empty. `./bdos.sh agents` shows how much space the agents use, also in their hidden folders such as `~/.codex`, and points out what is above 5 GB.
 
 A rule file is an instruction, not a lock. To make Claude Code stop and ask before the risky commands, merge this into `~/.claude/settings.json`:
 

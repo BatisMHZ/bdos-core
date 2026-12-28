@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.5.0 - in development
+
+- New folders for working with several AI agents: `570_DESKS`, `580_SHARED` and `590_TO_DELETE`. `AGENTS.md` has rules for one current file instead of many copies, for cleaning up, and for a size check before moving a lot.
+- `agents` shows how much space the agents use, including their hidden folders.
+
 ## 2.4.1 - in development
 
 - `collect` keeps folders together that are listed in `000_SYSTEM/010_RULES/COLLECT_FOLDERS.txt`. Of equal files, the one in such a folder is kept.

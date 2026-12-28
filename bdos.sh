@@ -37,7 +37,7 @@ set -euo pipefail
 LC_ALL=C
 export LC_ALL
 
-BDOS_VERSION="2.4.1"
+BDOS_VERSION="2.5.0"
 SCRIPT_NAME="$(basename "$0")"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
@@ -52,7 +52,7 @@ read -r -d '' STRUCTURE_SPEC <<'EOF' || true
 200_PROJECTS|
 300_PERSONAL|310_ID_AND_LEGAL,320_HEALTH,330_HOME,340_VEHICLE,350_EDUCATION,360_TRAVEL
 400_ASSETS|410_BRAND,420_MEDIA,430_FONTS,440_TEMPLATES,450_LICENSES
-500_AGENTS|510_RULES,520_PROMPTS,530_WORKFLOWS,540_CONFIGS,550_MEMORY,560_LOGS
+500_AGENTS|510_RULES,520_PROMPTS,530_WORKFLOWS,540_CONFIGS,550_MEMORY,560_LOGS,570_DESKS,580_SHARED,590_TO_DELETE
 600_FINANCE|610_BUDGETS,620_INVOICES,630_RECEIPTS,640_STATEMENTS,650_TAX,650_TAX/@YEAR,660_ACCOUNTING
 700_KNOWLEDGE|710_REFERENCE,720_NOTES,730_PLAYBOOKS,740_CONTACTS
 800_INBOX|
@@ -1020,6 +1020,8 @@ Take the first line that fits. Money goes to `600_FINANCE` even when it concerns
 | Health / home / car paper | `300_PERSONAL/320_HEALTH` / `330_HOME` / `340_VEHICLE` |
 | Logo, image, font or template for reuse | `400_ASSETS` |
 | Prompt / agent workflow / agent run log | `500_AGENTS/520_PROMPTS` / `530_WORKFLOWS` / `560_LOGS` |
+| An agent's own short notes | `500_AGENTS/570_DESKS/<agent>` |
+| A topic that several agents work on | `500_AGENTS/580_SHARED/TEMP/<date>_<topic>` |
 | Reference / note / how-to | `700_KNOWLEDGE/710_REFERENCE` / `720_NOTES` / `730_PLAYBOOKS` |
 | Anything else, or you are unsure | `800_INBOX` |
 
@@ -1028,6 +1030,32 @@ This table says where things belong. Moving a file that already exists still nee
 ## Working in a project
 
 Read the project's own `AGENTS.md` or `README.md` first, if it has one. Folders named `01_`, `02_` ... are workflow steps: do them in order, and stop if a step's check fails.
+
+Work only in the project you were given. Need something from elsewhere? Copy only that file into the project and say where it came from.
+
+## One file, not a hundred
+
+- Every topic or document has one current file, `FINAL.md` in a shared topic. Improve it; do not make copies such as `v2`, `new` or `final-final`.
+- Important points from earlier versions go into one short `NOTES.md` next to it.
+- For code, Git keeps the old versions. Never copy whole project folders.
+- Two agents never change the same file at once. Write in `NOTES.md` who is working on it.
+- `580_SHARED/PERMANENT` holds knowledge and rules that stay. Add to it only when the user agrees.
+
+## Clean up after yourself
+
+When a topic or task is finished, and the user says so:
+
+1. Copy the final file to the place the user names, and check that it arrived.
+2. Move your own drafts and the topic folder to `500_AGENTS/590_TO_DELETE`. That is allowed for what you made yourself. Only the user empties it.
+3. Name what you moved.
+
+## Old material
+
+`900_ARCHIVE` is for reading only. Do not build on old chats, old agent folders or old copies of a project: start from the current project.
+
+## Size check
+
+Before you move or copy more than 20 files or 1 GB, show the number of files, the size, from where and to where, and wait for a yes.
 
 ## Always
 
@@ -3791,6 +3819,16 @@ run_agents() {
     fi
   done <<< "$(existing_project_folders)"
   if [ "$none" -gt 0 ]; then log "  note     $none project(s) without rules of their own: Claude Code still gets the root rules, Codex and Cursor do not"; fi
+  log ""
+  log "Space the agents use"
+  for dir in "$HOME/.claude" "$HOME/.codex" "$HOME/.hermes" "$HOME/.cursor" "$HOME/.gemini" \
+    "$TARGET/500_AGENTS/570_DESKS" "$TARGET/500_AGENTS/580_SHARED" "$TARGET/500_AGENTS/590_TO_DELETE"; do
+    if [ ! -d "$dir" ]; then continue; fi
+    own="$( (du -sk "$dir" 2>/dev/null || true) | awk '{ print int(($1 + 1023) / 1024) }')"
+    p="$(shorten "$dir")"
+    if [ "${own:-0}" -gt "${AGENT_SPACE_LIMIT_MB:-5120}" ]; then setup_todo "${own} MB" "$p has become large. Look what is in it"
+    else log "  $(printf '%8s MB  %s' "${own:-0}" "$p")"; fi
+  done
   log ""
   if [ "$TODO_COUNT" -eq 0 ]; then log "Done. The rules reach the agents."; else log "$TODO_COUNT thing(s) to do, see above."; fi
 }

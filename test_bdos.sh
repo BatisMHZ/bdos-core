@@ -55,7 +55,7 @@ for z in 000_SYSTEM 100_BUSINESS 200_PROJECTS 300_PERSONAL 400_ASSETS 500_AGENTS
   check "zone $z" test -d "$B/$z"
 done
 check "exactly 10 zones at the root" test "$(count "$B" -mindepth 1 -maxdepth 1 -type d)" -eq 10
-check "47 folders in total (45 standard + 2 projects)" test "$(count "$B" -mindepth 1 -type d)" -eq 47
+check "50 folders in total (48 standard + 2 projects)" test "$(count "$B" -mindepth 1 -type d)" -eq 50
 check "inbox is flat" test -z "$(ls -A "$B/800_INBOX")"
 check "archive starts empty" test -z "$(ls -A "$B/900_ARCHIVE")"
 check "current tax year" test -d "$B/600_FINANCE/650_TAX/$(date +%Y)"
@@ -977,6 +977,11 @@ says "projects without rules" "1 project(s) without rules"; says "Claude Code wi
 mkdir -p "$HOME/.claude"; echo '{ "permissions": { "ask": ["Bash(rm *)", "Bash(mv *)", "Bash(git push *)"] } }' > "$HOME/.claude/settings.json"
 expect_exit 0 "with the ask list" ag; says "is seen" "settings.json names rm, mv and git push"; rm -r "$HOME/.claude"
 rm "$A2/CLAUDE.md"; expect_exit 0 "root rules missing" ag; says "with the fix" "CLAUDE.md      missing. Run: ./bdos.sh update-docs"
+
+mkdir -p "$HOME/.hermes" "$A2/500_AGENTS/590_TO_DELETE"; head -c 3000000 /dev/zero > "$HOME/.hermes/big"
+ag > "$OUT" 2>&1; says "agents: shows the space of hidden folders" "3 MB  "
+AGENT_SPACE_LIMIT_MB=2 ag > "$OUT" 2>&1; says "and points out a large one" "has become large"; rm -rf "$HOME/.hermes"
+check "the rules for shared work are in AGENTS.md" grep -q "580_SHARED/TEMP" "$B/AGENTS.md"
 
 echo "Collect: one copy of each file from a messy drive"
 CS="$SANDBOX/BATIS"; CT="$SANDBOX/collected"; "$TR" --target "$CT" > /dev/null 2>&1; "$TR" new-project "Garden Plan" --target "$CT" --no-projects > /dev/null 2>&1
